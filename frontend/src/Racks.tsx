@@ -1,6 +1,6 @@
 import { Plus, Trash2 } from 'lucide-react'
 import { useEffect, useState, type DragEvent } from 'react'
-import { StatusDot } from './Diagram'
+import { StatusDot } from './Status'
 import { KindIcon } from './icons'
 import { freeUnit, rackRefusal, removeRack, uid, type Device, type Lab, type Rack } from './model'
 import { MiniPorts } from './Ports'

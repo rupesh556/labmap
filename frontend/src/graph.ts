@@ -3,12 +3,14 @@ import type { PairState, Sync } from './api'
 import { networkOf, toldLinks, type Device, type Kind, type Lab, type Port } from './model'
 
 export interface Node { id: string; name: string; kind: Kind; device?: Device; ports: Port[]; x: number; y: number; z: number; w: number; h: number; d: number
-  /** Not in the diagram: a switch reports it on this port. */
+  /** Not in the lab: a switch reports it on this port. */
   seen?: boolean
   /** Its own colour, and for each port the colour of its VLAN when it has a link. */
   color?: string; lights?: (string | null)[]
   /** A LAN with its devices on it, or the ground that switches stand on. */
   land?: boolean
+  /** The address of a picture that lies on it. */
+  plan?: string
   /** Its name is only shown when it is chosen. */
   quiet?: boolean }
 export interface FlowEnd { node: string; port: Port | null }
@@ -17,7 +19,9 @@ export interface Edge { id: string; a: FlowEnd; b: FlowEnd; there: number | null
   /** Connected somehow, but no cable is known. */
   guess?: boolean }
 export interface Hop { edge: Edge; reverse: boolean }
-export interface Graph { nodes: Map<string, Node>; edges: Edge[]; loose: number }
+export interface Graph { nodes: Map<string, Node>; edges: Edge[]; loose: number
+  /** Cables between things side by side go over them, not under. */
+  over?: boolean }
 
 const NETWORK_GEAR: Kind[] = ['internet', 'router', 'switch', 'ap']
 const STEP = 2.7

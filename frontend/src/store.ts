@@ -1,10 +1,11 @@
 import { create } from 'zustand'
 import { api, ApiError, type CheckState, type PairState, type Status, type Sync, type SyncState } from './api'
+import { foldGateways, mainWall, strayGateways } from './lanes'
 import { normalize, removeDevice, type Lab, type Port } from './model'
 
 export type Selection = { type: 'device' | 'link'; id: string } | null
 export type SaveState = 'saved' | 'saving' | 'error' | 'conflict'
-export type View = 'overview' | 'diagram' | 'flow' | 'ports' | 'racks' | 'inventory' | 'discover'
+export type View = 'overview' | 'flow' | 'ports' | 'racks' | 'inventory' | 'discover'
 
 interface Store {
   lab: Lab
@@ -25,8 +26,6 @@ interface Store {
   view: View
   /** The network whose ports and cables stand out; the rest fades. */
   lit: string | null
-  /** The device the diagram should move to. A new object each time, so that asking twice works. */
-  goal: { id: string } | null
   theme: 'dark' | 'light'
   setTheme: (theme: 'dark' | 'light') => void
   toast: string
@@ -42,7 +41,7 @@ interface Store {
   select: (s: Selection) => void
   setView: (v: View) => void
   toggleLit: (network: string) => void
-  /** Selects a device and brings it into view. */
+  /** Selects a device and shows its details. */
   find: (id: string) => void
   notify: (text: string) => void
 }
@@ -89,12 +88,13 @@ export const useStore = create<Store>((set, get) => {
     saveSoon()
   }
   return {
-    lab: { networks: [], devices: [], links: [], racks: [], pairs: [], types: [] },
-    rev: 0, past: [], future: [], save: 'saved', saveError: '', statuses: {}, pairs: {}, check: null, syncs: {}, conflicts: [], selected: null, view: 'overview', lit: null, goal: null, theme: 'dark', toast: '',
+    lab: { networks: [], devices: [], links: [], racks: [], pairs: [], types: [], floors: [] },
+    rev: 0, past: [], future: [], save: 'saved', saveError: '', statuses: {}, pairs: {}, check: null, syncs: {}, conflicts: [], selected: null, view: 'overview', lit: null, theme: 'dark', toast: '',
     load: async () => {
       const { rev, doc } = await api.getLab()
       clearTimeout(timer)
       set({ rev, lab: normalize(doc), past: [], future: [], save: 'saved', saveError: '', selected: null })
+      oneFirewall()
     },
     applyPairs: (pairs) => {
       const { pairs: old, lab, notify } = get()
@@ -114,6 +114,7 @@ export const useStore = create<Store>((set, get) => {
       if (newer.rev <= get().rev || get().save !== 'saved') return
       const lab = normalize(newer.doc)
       set({ rev: newer.rev, lab, past: [], future: [], selected: keepSelection(lab, get().selected) })
+      oneFirewall()
     },
     change: (edit) => {
       const { lab, past } = get()
@@ -142,7 +143,7 @@ export const useStore = create<Store>((set, get) => {
       let top = lab.devices.find((d) => d.id === id)
       while (top?.parent) top = lab.devices.find((d) => d.id === top!.parent)
       const stay = view === 'inventory' || (view === 'ports' && top?.id === id && top.ports.filter((p) => p.type !== 'wifi').length > 1) || (view === 'racks' && !!top?.rack)
-      set({ selected: { type: 'device', id }, view: stay ? view : 'diagram', goal: top ? { id: top.id } : null, lit: null })
+      set({ selected: { type: 'device', id }, view: stay ? view : 'inventory', lit: null })
     },
     notify: (toast) => {
       set({ toast })
@@ -151,6 +152,20 @@ export const useStore = create<Store>((set, get) => {
     },
   }
 })
+
+const FOLDED = 'labmap-folded'
+/** A firewall has an address in every VLAN. Those that were found as firewalls of their own become addresses of the real one. Once each: after an undo they stay. */
+function oneFirewall() {
+  const { lab, change, notify } = useStore.getState()
+  const main = mainWall(lab)
+  let before: string[] = []
+  try { before = JSON.parse(localStorage.getItem(FOLDED) ?? '[]') as string[] } catch { /* storage is off */ }
+  const stray = main ? strayGateways(lab, main).filter((d) => !before.includes(d.id)) : []
+  if (!main || !stray.length) return
+  change((l) => foldGateways(l, main, stray))
+  try { localStorage.setItem(FOLDED, JSON.stringify([...before, ...stray.map((d) => d.id)].slice(-1000))) } catch { /* storage is off */ }
+  notify(`${stray.length} VLAN ${stray.length === 1 ? 'gateway is' : 'gateways are'} now part of ${main.name}, your one firewall. Undo brings ${stray.length === 1 ? 'it' : 'them'} back.`)
+}
 
 /** The real switch decides this port's mode, VLANs and speed. */
 export const isSynced = (sync: Sync | undefined, p: Port) => !!sync?.following && p.ifindex !== null

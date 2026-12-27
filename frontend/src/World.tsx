@@ -114,7 +114,7 @@ export function WorldView({ tabs }: { tabs: React.ReactNode }) {
             <h3>{node.name}</h3>
             <p className="hint">{[KINDS[node.kind].label, node.device.ip].filter(Boolean).join(', ')}</p>
             {(node.kind === 'router' || node.kind === 'switch') && <><h4>{count(lanesOn(lab, world.lans, node.id).length)}</h4><VlanList all={world.lans} on={node.id} color={tint} /></>}
-            <button onClick={() => find(node.id)}>Show in the diagram</button>
+            <button onClick={() => find(node.id)}>Open details</button>
           </section>
         )}
 

@@ -52,7 +52,7 @@ export function Discover() {
       x: left + (i % 5) * 260, y: top + Math.floor(i / 5) * 190,
     }))
     change((l) => { l.devices.push(...added) })
-    notify(added.length === 1 ? `${added[0].name} is on the diagram` : `${added.length} devices are on the diagram`)
+    notify(added.length === 1 ? `${added[0].name} is in the inventory` : `${added.length} devices are in the inventory`)
   }
 
   return (

@@ -75,7 +75,7 @@ export function StructureDialog({ onClose }: { onClose: () => void }) {
       <form onSubmit={save}>
         <div>
           <h2 id="structure-title">How is your network built?</h2>
-          <p className="hint">Tell what hangs under what. The overview, the 3D view and the diagram follow it. When LabMap reads the real cables from your switches, those count first.</p>
+          <p className="hint">Tell what hangs under what. The overview and the 3D view follow it. When LabMap reads the real cables from your switches, those count first.</p>
         </div>
 
         <fieldset>

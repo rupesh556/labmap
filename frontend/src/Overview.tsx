@@ -30,7 +30,7 @@ export function Overview() {
       setError((e as Error).message)
     }
   }, [])
-  // A new revision is a change in the diagram, or something read from a switch
+  // A new revision is a change in the lab, or something read from a switch
   useEffect(() => { void refresh() }, [refresh, rev])
   const running = !!survey?.running
   useEffect(() => {
@@ -121,7 +121,7 @@ export function Overview() {
               <div className="card-head">
                 <h2>{at ? `${at.name}: ${count(lanesOn(lab, all, at.id).length, 'VLAN', 'VLANs')}` : count(all.length, 'VLAN', 'VLANs')}</h2>
                 <VlanButton>Edit VLANs</VlanButton>
-                {at && <button onClick={() => find(at.id)}>Show in the diagram</button>}
+                {at && <button onClick={() => find(at.id)}>Open details</button>}
                 {at && <button className="icon" aria-label="Close" onClick={() => setPicked(null)}><X size={16} /></button>}
               </div>
               <VlanList all={all} on={at?.id} />

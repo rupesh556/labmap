@@ -1,9 +1,9 @@
-import { ChevronDown, ExternalLink, Eye, Plus, Trash2, X } from 'lucide-react'
+import { ArrowUp, ChevronDown, ExternalLink, Plus, Trash2, X } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { KindIcon } from './icons'
 import {
-  addNetwork, descendants, findPort, freeUnit, isIp, isMac, isSubnet, isUrl, linkAt, netLabel, newDevice, newPort, pairOf, parallelCables, rackRefusal, removeNetwork,
-  removePort, setMode, setParent, setTagged, setUntagged, speedLabel, SPEEDS, uid, type CheckMethod, type Device, type Kind, type Lab, type Link, type Network, type Pair, type Port, type PortMode, type PortType,
+  descendants, findPort, freeUnit, isIp, isMac, isPlaceable, isUrl, linkAt, linkRefusal, netLabel, newDevice, newPort, pairOf, parallelCables, placeOn, rackRefusal,
+  removePort, setMode, setParent, setTagged, setUntagged, speedLabel, SPEEDS, uid, type CheckMethod, type Device, type End, type Kind, type Lab, type Link, type Pair, type Port, type PortMode, type PortType,
 } from './model'
 import { deleteSelected, isSynced, useStore } from './store'
 import { TypeSelect } from './Types'
@@ -55,7 +55,7 @@ export function Panel() {
   return (
     <aside className="panel" aria-label="Details">
       {device || link ? <button className="icon close" aria-label="Close details" onClick={() => select(null)}><X size={16} /></button> : null}
-      {device ? <DevicePanel key={device.id} d={device} lab={lab} /> : link ? <LinkPanel key={link.id} link={link} lab={lab} /> : <Networks lab={lab} />}
+      {device ? <DevicePanel key={device.id} d={device} lab={lab} /> : link ? <LinkPanel key={link.id} link={link} lab={lab} /> : null}
     </aside>
   )
 }
@@ -82,7 +82,7 @@ function DevicePanel({ d, lab }: { d: Device; lab: Lab }) {
       {d.addresses.length > 0 && (
         <div className="field"><span>Also has these addresses</span>
           <ul className="addresses">{d.addresses.map((ip) => (
-            <li key={ip}><code>{ip}</code><button className="icon" aria-label={`Remove address ${ip}`} title="Remove" onClick={() => edit((x) => { x.addresses = x.addresses.filter((a) => a !== ip) })}><X size={13} /></button></li>
+            <li key={ip}><code>{ip}</code><button className="icon" aria-label={`Make ${ip} the main address`} title="Make this the main address" onClick={() => edit((x) => { x.addresses = [...(x.ip ? [x.ip] : []), ...x.addresses.filter((a) => a !== ip)]; if (x.name === x.ip) x.name = ip; if (x.name === `Router ${x.ip}`) x.name = `Router ${ip}`; x.ip = ip })}><ArrowUp size={13} /></button><button className="icon" aria-label={`Remove address ${ip}`} title="Remove" onClick={() => edit((x) => { x.addresses = x.addresses.filter((a) => a !== ip) })}><X size={13} /></button></li>
           ))}</ul>
         </div>
       )}
@@ -91,6 +91,13 @@ function DevicePanel({ d, lab }: { d: Device; lab: Lab }) {
         <option value="">Its own hardware</option>
         {lab.devices.filter((x) => !inside.has(x.id) && x.kind !== 'internet').map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
       </Select>
+
+      {lab.floors.length > 0 && isPlaceable(d) && (
+        <Select label="Floor" value={d.floor ?? ''} onChange={(v) => change((l) => placeOn(l, d.id, v || null))}>
+          <option value="">Not placed</option>
+          {[...lab.floors].reverse().map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+        </Select>
+      )}
 
       <section>
         <h3>Status check</h3>
@@ -165,7 +172,7 @@ function Failover({ d, lab }: { d: Device; lab: Lab }) {
             <option value="">Nobody</option>
             {free.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
           </Select>
-        ) : <p className="hint">If a second firewall takes over when this one fails, add it to the diagram first.</p>}
+        ) : <p className="hint">If a second firewall takes over when this one fails, add it under Inventory first.</p>}
       </section>
     )
   }
@@ -281,6 +288,7 @@ function Ports({ d, lab }: { d: Device; lab: Lab }) {
             </button>
             {open === p.id && (
               <div className="port-form">
+                {link ? <button onClick={() => useStore.getState().select({ type: 'link', id: link.id })}>{p.type === 'wifi' ? 'Open the Wi-Fi link' : 'Open the cable'}</button> : <Connect from={end} lab={lab} />}
                 <div className="row">
                   <Field label="Name" value={p.name} max={20} check={needed} onCommit={(v) => edit(p.id, (x) => { x.name = v })} />
                   <Select label="Kind" value={p.type} onChange={(v) => edit(p.id, (x, l) => {
@@ -335,6 +343,35 @@ function Ports({ d, lab }: { d: Device; lab: Lab }) {
   )
 }
 
+/** Puts a cable between this port and a free one of another device. */
+function Connect({ from, lab }: { from: End; lab: Lab }) {
+  const { change, notify } = useStore.getState()
+  const [to, setTo] = useState('')
+  const free = (d: Device) => d.ports.filter((p) => !linkRefusal(lab, from, { device: d.id, port: p.id }))
+  const others = lab.devices.filter((d) => d.id !== from.device && !d.parent && free(d).length > 0)
+  const there = others.find((d) => d.id === to)
+  function connect(port: string) {
+    const b = { device: to, port }
+    const no = linkRefusal(useStore.getState().lab, from, b)
+    if (no) return notify(no)
+    change((l) => { l.links.push({ id: uid(), a: from, b, label: '', lacp: false, auto: false }) })
+  }
+  return (
+    <div className="row">
+      <Select label="Connect to" value={there ? to : ''} onChange={setTo}>
+        <option value="">Choose…</option>
+        {others.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+      </Select>
+      {there && (
+        <Select label="Its port" value="" onChange={connect}>
+          <option value="">Choose…</option>
+          {free(there).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+        </Select>
+      )}
+    </div>
+  )
+}
+
 function LinkPanel({ link, lab }: { link: Link; lab: Lab }) {
   const { change, select } = useStore.getState()
   const wifi = findPort(lab, link.a)?.type === 'wifi'
@@ -362,61 +399,4 @@ function LinkPanel({ link, lab }: { link: Link; lab: Lab }) {
       <button className="danger" onClick={deleteSelected}><Trash2 size={15} aria-hidden /> Delete {wifi ? 'link' : 'cable'}</button>
     </>
   )
-}
-
-function Networks({ lab }: { lab: Lab }) {
-  const { change, toggleLit } = useStore.getState()
-  const lit = useStore((s) => s.lit)
-  const [open, setOpen] = useState<string | null>(null)
-  const edit = (id: string, f: (n: Network) => void) => change((l) => f(l.networks.find((x) => x.id === id)!))
-  const add = () => change((l) => { setOpen(addNetwork(l, l.networks.length ? `Network ${l.networks.length + 1}` : 'LAN', null).id) })
-  return (
-    <>
-      <h2>Networks</h2>
-      <p className="hint">Each network gives its ports and cables a colour. The eye shows only that one.</p>
-      <div className="networks-list">
-        {lab.networks.map((n) => (
-          <div key={n.id} className={`network ${lit === n.id ? 'lit' : ''}`}>
-            <div className="network-head">
-              <button className="line" aria-expanded={open === n.id} onClick={() => setOpen(open === n.id ? null : n.id)}>
-                <i className="swatch" style={{ background: n.color }} /> <b>{n.name}</b>
-                <span>{[n.vlan && `VLAN ${n.vlan}`, n.subnet].filter(Boolean).join(' · ')}</span> <ChevronDown size={14} aria-hidden />
-              </button>
-              <button className="icon" aria-pressed={lit === n.id} aria-label={`Show only ${n.name}`} title={`Show only ${n.name}`} onClick={() => toggleLit(n.id)}><Eye size={15} /></button>
-            </div>
-            {open === n.id && (
-              <div className="network-form">
-                <div className="row">
-                  <label className="field color"><span>Colour</span>
-                    <ColorInput value={n.color} onCommit={(v) => edit(n.id, (x) => { x.color = v })} />
-                  </label>
-                  <Field label="Name" value={n.name} max={100} check={needed} onCommit={(v) => edit(n.id, (x) => { x.name = v })} />
-                </div>
-                <div className="row">
-                  <Field label="VLAN" mono value={n.vlan?.toString() ?? ''} placeholder="none"
-                    check={(v) => (!v || (/^\d+$/.test(v) && Number(v) >= 1 && Number(v) <= 4094) ? null : '1 to 4094')}
-                    onCommit={(v) => edit(n.id, (x) => { x.vlan = v ? Number(v) : null })} />
-                  <Field label="Subnet" mono value={n.subnet} placeholder="192.168.1.0/24" check={optional(isSubnet, 'Such as 192.168.1.0/24')} onCommit={(v) => edit(n.id, (x) => { x.subnet = v })} />
-                </div>
-                <button className="danger" onClick={() => change((l) => removeNetwork(l, n.id))}><Trash2 size={14} aria-hidden /> Delete network</button>
-              </div>
-            )}
-          </div>
-        ))}
-      </div>
-      <button onClick={add}><Plus size={14} aria-hidden /> Add network</button>
-    </>
-  )
-}
-
-/** The colour picker fires while it is dragged; only the final colour is one undo step. */
-function ColorInput({ value, onCommit }: { value: string; onCommit: (v: string) => void }) {
-  const [color, setColor] = useState(value)
-  useEffect(() => setColor(value), [value])
-  useEffect(() => {
-    if (color === value) return
-    const t = setTimeout(() => onCommit(color), 400)
-    return () => clearTimeout(t)
-  })
-  return <input type="color" value={color} onChange={(e) => setColor(e.target.value)} />
 }

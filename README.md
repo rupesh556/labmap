@@ -1,6 +1,6 @@
 # LabMap
 
-A self-hosted map of your homelab: a diagram that knows ports and VLANs, an inventory, a network scan and live status.
+A self-hosted map of your homelab: your infrastructure in layers and in 3D, ports and VLANs, an inventory, a network scan and live status.
 
 ## What it does
 
@@ -8,12 +8,12 @@ A self-hosted map of your homelab: a diagram that knows ports and VLANs, an inve
   finds the subnets, switches, firewalls, VLANs and cables by itself. VLANs, ports and cables need the SNMP community of your switches
 - **Your structure**: press **Change the structure** to tell which firewall, core and main switches you have and what hangs under them. No SNMP needed.
   Cables that LabMap reads from the switches count first
-- **One firewall, its VLANs on demand**: the VLAN gateways are addresses of the firewall, not boxes of their own. Click the firewall or a switch for its VLANs,
+- **One firewall, its VLANs on demand**: the VLAN gateways that were found become addresses of the firewall by themselves, not boxes of their own. Click the firewall or a switch for its VLANs,
   or press **Show VLANs**. **Edit VLANs** says what each one is for, which device it comes from, and its port there
-- **Diagram**: add devices, drag cables from port to port, ports drawn like the real sockets, undo/redo, automatic arranging, PNG export, JSON backup
 - **Ports and VLANs**: every switch port with its mode (access or trunk), VLAN, tagged VLANs, speed, uplink mark and what is connected to it.
-  Change many ports at once ("1-12, 15"), and see per VLAN which ports are in it. Cables take the network's colour, get thicker with speed, and trunks are drawn double
+  Change many ports at once ("1-12, 15"), and see per VLAN which ports are in it. The sockets are drawn like the real ones, in the colour of their VLAN
 - **3D view, whole network**: the same infrastructure as a colourful landscape, with simulated data on its way to the internet, and the VLANs when asked for
+- **3D view, building**: your floors one above the other. Add a picture of each floor's map, and put every switch, firewall and access point where it really stands
 - **3D view, cables and path**: which way data goes from one device to another, port by port, and between VLANs through the working firewall. Shows what is plugged into
   every switch (also what you never drew), trunk or access with the VLAN IDs, and how much data each cable carries each way
 - **Reads real switches**: ports, VLANs, links and traffic of managed switches over SNMP
@@ -26,9 +26,9 @@ A self-hosted map of your homelab: a diagram that knows ports and VLANs, an inve
 - **Your own device types**: choose **Create or remove a type** wherever a type is chosen, such as under Discover, and say what it works like
 - **VMs and containers** inside the device they run on
 - **Light and dark theme**: the sun or moon button at the top
-- **See one thing at a time**: point at a device to see its cables and port numbers, or show only one VLAN. Ctrl+K finds any device
+- **Find anything**: Ctrl+K finds any device, and one click under Ports shows only one VLAN
 - **All switches at a glance**: which switch is connected to which, port by port, and which ports each VLAN has on every switch
-- **Inventory**: search, sort, and a list of problems (duplicate IPs, wrong subnet, VLAN or trunk mismatch)
+- **Inventory**: add devices, connect their ports, save and open a backup, search, sort, and a list of problems (duplicate IPs, wrong subnet, VLAN or trunk mismatch)
 - **Discover**: scans private ranges with ping, TCP and ARP, without root or nmap. Finds the subnets by itself too
 - **Failover pairs**: for two firewalls of which one takes over, shows which one is working now, says when the other takes over, and keeps the history
 - **Status**: ping, TCP, HTTP or HTTPS check per device
@@ -79,7 +79,7 @@ SNMP v2c isn't encrypted, and the community is stored readable in LabMap's datab
 
 ## Two firewalls, one standing by
 
-Select one of the firewalls in the diagram and choose the other one under **Failover**. **Check network** then finds out which one is working.
+Select one of the firewalls under **Inventory** and choose the other one under **Failover**. **Check network** then finds out which one is working.
 With **Keep checking by itself** on, LabMap looks every 5 seconds, so it notices a takeover when it happens.
 It needs no login to the firewalls and works with any make, because it looks from outside:
 
@@ -115,7 +115,7 @@ For live reload, run the backend as above and `npm run dev` in `frontend/`.
 | `frontend/src/Overview.tsx`, `Infra.tsx` | The overview, and the network in layers |
 | `frontend/src/plan.ts`, `Structure.tsx` | How the network is built, as the user tells it |
 | `frontend/src/lanes.ts`, `Vlans.tsx` | What each VLAN is for, where it comes from and its port |
-| `frontend/src/Diagram.tsx`, `Ports.tsx`, `Racks.tsx`, `Panel.tsx`, `Inventory.tsx`, `Discover.tsx` | The views |
+| `frontend/src/Ports.tsx`, `Racks.tsx`, `Panel.tsx`, `Inventory.tsx`, `Discover.tsx`, `Building.tsx` | The views |
 
 ## Settings
 

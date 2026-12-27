@@ -2,7 +2,7 @@
 import { newDevice, uid, type Kind, type Lab } from './model'
 import { foldGateways, mainWall, strayGateways } from './lanes'
 
-/** `id` is null for a device that isn't in the diagram yet. */
+/** `id` is null for a device that isn't in the lab yet. */
 export interface Part { key: string; id: string | null; name: string }
 /** `up` is the key of the part it is plugged into, or empty when that isn't known. */
 export interface Low extends Part { kind: 'switch' | 'ap'; up: string }

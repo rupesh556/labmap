@@ -3,20 +3,22 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { buildGraph, mbit, route, waiting, type Edge } from './graph'
 import { createHologram, type Hologram } from './hologram'
 import { WorldView } from './World'
+import { BuildingView } from './Building'
 import { netLabel, portVlans, type Lab, type Port } from './model'
 import { useStore } from './store'
 
 const HOLO = '#74f1ff'
 
 export default function Flow() {
-  const [whole, setWhole] = useState(true)
+  const [show, setShow] = useState<'whole' | 'building' | 'cables'>('whole')
   const tabs = (
     <div className="holo-tabs" role="group" aria-label="What to show">
-      <button aria-pressed={whole} onClick={() => setWhole(true)}>Whole network</button>
-      <button aria-pressed={!whole} onClick={() => setWhole(false)}>Cables and path</button>
+      <button aria-pressed={show === 'whole'} onClick={() => setShow('whole')}>Whole network</button>
+      <button aria-pressed={show === 'building'} onClick={() => setShow('building')}>Building</button>
+      <button aria-pressed={show === 'cables'} onClick={() => setShow('cables')}>Cables and path</button>
     </div>
   )
-  return whole ? <WorldView tabs={tabs} /> : <Cables tabs={tabs} />
+  return show === 'whole' ? <WorldView tabs={tabs} /> : show === 'building' ? <BuildingView tabs={tabs} /> : <Cables tabs={tabs} />
 }
 
 /** The network as a hologram: which way data goes, and what is plugged into what. */
@@ -80,7 +82,7 @@ function Cables({ tabs }: { tabs: React.ReactNode }) {
       <main className="page">
         <h1>3D view</h1>
         {tabs}
-        <p className="hint">Nothing is connected yet. Draw a cable in the diagram, or let LabMap follow a real switch under Ports.</p>
+        <p className="hint">Nothing is connected yet. Connect a port under Inventory, or let LabMap follow a real switch under Ports.</p>
       </main>
     )
 
@@ -124,7 +126,7 @@ function Cables({ tabs }: { tabs: React.ReactNode }) {
               return <li key={i}><b>{name(id)}</b>{a && <PathPort way="in" port={a} lab={lab} />}{b && <PathPort way="out" port={b} lab={lab} />}</li>
             })}
           </ol>
-        ) : <p className="hint">{from === to ? 'Choose two different devices.' : 'No way found: a cable is missing in the diagram, or a port on the way doesn’t carry this VLAN.'}</p>}
+        ) : <p className="hint">{from === to ? 'Choose two different devices.' : 'No way found: a cable is missing, or a port on the way doesn’t carry this VLAN.'}</p>}
         <p className="hint">Answers come back the same way. {measured ? `Small lights are data measured at the last check${check?.at && !check.auto ? `, ${new Date(check.at * 1000).toLocaleString()}` : ''}.` : 'To see how much data each cable carries, follow the switches under Ports and check the network.'}</p>
 
         {lab.pairs.map((p) => {

@@ -385,7 +385,7 @@ def test_cables_are_drawn_moved_and_never_taken_from_the_user():
     doc["links"][0]["auto"] = False
     assert wire("a", 10, "b", 6) == [(port["a", 10], port["b", 5])]
     assert cables.conflicts(doc, [("a", 10, "b", 6, False)]) == [
-        "a port g10 is connected to b port g6, but the diagram shows another cable there"]
+        "a port g10 is connected to b port g6, but LabMap shows another cable there"]
 
 
 def test_reads_lldp():

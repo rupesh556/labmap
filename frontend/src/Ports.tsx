@@ -69,7 +69,7 @@ export function PortsView() {
     return (
       <main className="page">
         <h1>Ports</h1>
-        <p className="hint">Add a switch in the diagram first. Its ports, VLANs, trunks and uplinks are set here.</p>
+        <p className="hint">Add a switch under Inventory first. Its ports, VLANs, trunks and uplinks are set here.</p>
       </main>
     )
   const item = (d: Device) => (
@@ -120,7 +120,7 @@ function Overview({ switches, lab }: { switches: Device[]; lab: Lab }) {
       <section>
         <h2>Cables between switches</h2>
         {conflicts.map((c) => <p key={c} className="error" role="alert">{c}. Delete that cable to use the reported one.</p>)}
-        {!cables.length && <p className="hint">No cables yet. Connect two switches in the diagram, or let LabMap follow both real switches and find the cable.</p>}
+        {!cables.length && <p className="hint">No cables yet. Connect two switches under Inventory, or let LabMap follow both real switches and find the cable.</p>}
         <ul className="runs">
           {cables.map((l) => {
             const [a, b] = [findPort(lab, l.a)!, findPort(lab, l.b)!]

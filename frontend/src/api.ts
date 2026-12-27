@@ -12,8 +12,8 @@ export const setLoggedOutHandler = (f: () => void) => { onLoggedOut = f }
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   const r = await fetch(`/api${path}`, {
     method,
-    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    headers: body === undefined ? undefined : { 'Content-Type': body instanceof Blob ? body.type : 'application/json' },
+    body: body === undefined || body instanceof Blob ? body : JSON.stringify(body),
   }).catch(() => { throw new ApiError(0, "Can't reach the server") })
   const data = await r.json().catch(() => null)
   if (!r.ok) {
@@ -44,7 +44,7 @@ export interface ScanState { running: boolean; cidr: string; done: number; total
   whole: boolean; searching: boolean }
 /** `sure`: the size comes from a device in it, and is no guess. `scanned`: when the last scan of it began. */
 export interface Subnet { cidr: string; gateway: string; name: string; vlan: number | null; how: string; sure: boolean; scanned: number | null }
-/** A device on the way from the internet to the ends. Without an id it isn't in the diagram. `port` is on the device above it. */
+/** A device on the way from the internet to the ends. Without an id LabMap has no such device. `port` is on the device above it. */
 export interface TreeNode { id: string; name: string; kind: Kind; ip: string; mac?: string; port: string | null; own_port: string | null
   mode: 'access' | 'trunk' | null; untagged: number | null; tagged: number[]; more: number; children: TreeNode[] }
 /** Mapping the whole network: how far it is, and what came out the last time. */
@@ -57,6 +57,7 @@ export interface Survey { running: boolean; step: string; error: string; at: num
   scan: ScanState; subnets: Subnet[]; known: boolean; tree: { roots: TreeNode[]; unplaced: number }; vlans: VlanCheck; history: MapChanges[] }
 export interface Host { id: number; ip: string; mac: string; maker: string; hostname: string; services: Service[]; kind: Kind; hidden: boolean; last_seen: number }
 
+export const planUrl = (id: string) => `/api/plans/${id}`
 export const api = {
   session: () => call<{ setup: boolean; loggedIn: boolean }>('GET', '/session'),
   setup: (password: string) => call('POST', '/setup', { password }),
@@ -64,6 +65,8 @@ export const api = {
   logout: () => call('POST', '/logout'),
   getLab: () => call<{ rev: number; doc: Lab }>('GET', '/lab'),
   putLab: (rev: number, doc: Lab) => call<{ rev: number }>('PUT', '/lab', { rev, doc }),
+  /** Keeps the map of a floor, a JPEG. */
+  addPlan: (image: Blob) => call<{ id: string }>('POST', '/plans', image),
   status: () => call<Record<string, Status>>('GET', '/status'),
   pairs: () => call<Record<string, PairState>>('GET', '/pairs'),
   check: () => call<CheckState>('GET', '/check'),

@@ -121,6 +121,10 @@ class Device(Strict):
     rack: Id | None = None
     u: Annotated[int, Field(ge=1, le=60)] = 1
     height: Annotated[int, Field(ge=1, le=20)] = 1
+    # Where it stands in the building: the floor, and the place on its map from the left and the top (0 to 1)
+    floor: Id | None = None
+    fx: Annotated[float, Field(ge=0, le=1)] = 0.5
+    fy: Annotated[float, Field(ge=0, le=1)] = 0.5
 
 
 class End(Strict):
@@ -143,6 +147,14 @@ class Rack(Strict):
     units: Annotated[int, Field(ge=1, le=60)] = 12
 
 
+class Floor(Strict):
+    """A floor of the building. The first in the list is the lowest one."""
+    id: Id
+    name: Name
+    plan: Id | None = None  # the picture of its map, kept beside the lab
+    ratio: Annotated[float, Field(ge=0.25, le=4)] = 1.6  # width by depth
+
+
 class Pair(Strict):
     """Two devices of which one works and the other takes over when it fails, such as firewalls in high availability."""
     id: Id
@@ -163,6 +175,7 @@ class Lab(Strict):
     racks: Annotated[list[Rack], Field(max_length=100)] = []
     pairs: Annotated[list[Pair], Field(max_length=100)] = []
     types: Annotated[list[OwnType], Field(max_length=100)] = []
+    floors: Annotated[list[Floor], Field(max_length=60)] = []
 
     @model_validator(mode="after")
     def references_hold(self):
@@ -174,6 +187,9 @@ class Lab(Strict):
         _unique([t.id for t in self.types], "type")
         if not {t.id for t in self.types} >= {d.type for d in self.devices if d.type}:
             raise ValueError("a device has a type that does not exist")
+        _unique([f.id for f in self.floors], "floor")
+        if not {f.id for f in self.floors} >= {d.floor for d in self.devices if d.floor}:
+            raise ValueError("a device is on a floor that does not exist")
         networks = {n.id for n in self.networks}
         devices = {d.id: d for d in self.devices}
         if not devices.keys() >= {n.source for n in self.networks if n.source}:

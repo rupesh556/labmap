@@ -1,15 +1,19 @@
 import { TriangleAlert } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { StatusDot } from './Diagram'
+import { Backup } from './Backup'
 import { KindIcon } from './icons'
-import { networkOf, problems, typeLabel, type Device } from './model'
+import { KIND_LIST, KINDS, networkOf, newDevice, problems, typeLabel, type Device, type Kind } from './model'
+import { StatusDot } from './Status'
 import { useStore } from './store'
+import { TypeDialog, type TypeChoice } from './Types'
+import { VlanButton } from './Vlans'
 
 type Column = 'name' | 'kind' | 'ip' | 'mac' | 'network' | 'host'
 const COLUMNS: [Column, string][] = [['name', 'Name'], ['kind', 'Type'], ['ip', 'IP address'], ['mac', 'MAC address'], ['network', 'Network'], ['host', 'Runs on']]
 
 export function Inventory() {
-  const { lab, select, selected } = useStore()
+  const { lab, change, select, selected } = useStore()
+  const [making, setMaking] = useState(false)
   const [query, setQuery] = useState('')
   const [sort, setSort] = useState<{ by: Column; down: boolean }>({ by: 'name', down: false })
 
@@ -28,6 +32,13 @@ export function Inventory() {
         return x.localeCompare(y, undefined, { numeric: true }) * (sort.down ? -1 : 1)
       })
   }, [lab, query, sort])
+  function add({ kind, type }: TypeChoice) {
+    const own = useStore.getState().lab.types.find((t) => t.id === type)
+    const d = newDevice(kind, own && { type: own.id, name: own.name })
+    change((l) => { l.devices.push(d) })
+    setQuery('')
+    select({ type: 'device', id: d.id })
+  }
   const issues = useMemo(() => problems(lab), [lab])
 
   return (
@@ -35,6 +46,22 @@ export function Inventory() {
       <div className="page-head">
         <h1>Inventory</h1>
         <input type="search" placeholder="Search devices" aria-label="Search devices" value={query} onChange={(e) => setQuery(e.target.value)} />
+      </div>
+      <div className="page-tools">
+        <select aria-label="Add a device" value="" onChange={(e) => {
+          const v = e.target.value
+          const own = lab.types.find((t) => t.id === v)
+          if (v === 'new type') setMaking(true)
+          else add(own ? { kind: own.kind, type: own.id } : { kind: v as Kind, type: null })
+        }}>
+          <option value="" disabled>Add a device…</option>
+          {lab.types.length > 0 && <optgroup label="Your types">{lab.types.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</optgroup>}
+          <optgroup label="Built in">{KIND_LIST.filter((k) => k !== 'vm' && k !== 'container').map((k) => <option key={k} value={k}>{KINDS[k].label}</option>)}</optgroup>
+          <option value="new type">Create or remove a type…</option>
+        </select>
+        {making && <TypeDialog onClose={() => setMaking(false)} onMade={add} />}
+        <VlanButton>Edit VLANs</VlanButton>
+        <Backup />
       </div>
       {issues.length > 0 && (
         <section className="problems">
@@ -48,7 +75,7 @@ export function Inventory() {
         </section>
       )}
       {rows.length === 0 ? (
-        <p className="hint">{lab.devices.length ? 'No device matches your search.' : 'No devices yet. Add them in the diagram or find them under Discover.'}</p>
+        <p className="hint">{lab.devices.length ? 'No device matches your search.' : 'No devices yet. Add one above, or find them under Discover.'}</p>
       ) : (
         <div className="table-wrap">
           <table>

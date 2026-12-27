@@ -28,7 +28,11 @@ export interface Device {
   check: { method: CheckMethod; port: number | null }
   /** Where it is mounted: u is the lowest unit it takes, counted from the bottom. */
   rack: string | null; u: number; height: number
+  /** Where it stands in the building: the floor, and the place on its map from the left and the top (0 to 1). */
+  floor: string | null; fx: number; fy: number
 }
+/** A floor of the building, the lowest one first. `plan` is the picture of its map, `ratio` its width by its depth. */
+export interface Floor { id: string; name: string; plan: string | null; ratio: number }
 export interface Rack { id: string; name: string; units: number }
 export interface End { device: string; port: string }
 export interface Link { id: string; a: End; b: End; label: string; lacp: boolean
@@ -38,7 +42,7 @@ export interface Link { id: string; a: End; b: End; label: string; lacp: boolean
 export interface Pair { id: string; primary: string; standby: string; ip: string }
 /** A device type the user made: a name, and the built-in type it looks and works like. */
 export interface OwnType { id: string; name: string; kind: Kind }
-export interface Lab { networks: Network[]; devices: Device[]; links: Link[]; racks: Rack[]; pairs: Pair[]; types: OwnType[] }
+export interface Lab { networks: Network[]; devices: Device[]; links: Link[]; racks: Rack[]; pairs: Pair[]; types: OwnType[]; floors: Floor[] }
 
 export const KINDS: Record<Kind, { label: string; ports: string[]; wifi?: boolean }> = {
   internet: { label: 'Internet', ports: ['wan'] },
@@ -76,7 +80,7 @@ export function newDevice(kind: Kind, over: Partial<Device> = {}): Device {
   return {
     id: uid(), kind, type: null, name: t.label, ip: '', addresses: [], uplinks: [], mac: '', model: '', os: '', url: '', notes: '', parent: null, x: 0, y: 0,
     ports: [...t.ports.map((n) => newPort(n)), ...(t.wifi ? [newPort('wifi', 'wifi')] : [])],
-    services: [], check: { method: 'none', port: null }, rack: null, u: 1, height: 1, ...over,
+    services: [], check: { method: 'none', port: null }, rack: null, u: 1, height: 1, floor: null, fx: 0.5, fy: 0.5, ...over,
   }
 }
 
@@ -87,8 +91,9 @@ export function normalize(doc: Lab): Lab {
     racks: doc.racks ?? [],
     pairs: doc.pairs ?? [],
     types: doc.types ?? [],
+    floors: doc.floors ?? [],
     devices: doc.devices.map((d) => ({
-      ...d, type: d.type ?? null, addresses: d.addresses ?? [], uplinks: d.uplinks ?? [], rack: d.rack ?? null, u: d.u ?? 1, height: d.height ?? 1,
+      ...d, type: d.type ?? null, addresses: d.addresses ?? [], uplinks: d.uplinks ?? [], rack: d.rack ?? null, u: d.u ?? 1, height: d.height ?? 1, floor: d.floor ?? null, fx: d.fx ?? 0.5, fy: d.fy ?? 0.5,
       ports: d.ports.map((p) => ({ ...p, uplink: p.uplink ?? false, ifindex: p.ifindex ?? null, mode: p.mode ?? (p.tagged.length ? 'trunk' : 'access') })),
     })),
     links: doc.links.map((l) => ({ ...l, lacp: l.lacp ?? false, auto: l.auto ?? false })),
@@ -148,6 +153,29 @@ export function removeDevice(lab: Lab, id: string): void {
   for (const d of lab.devices) if (d.uplinks.some((u) => gone.has(u))) d.uplinks = d.uplinks.filter((u) => !gone.has(u))
 }
 
+/** What has a place in the building. */
+export const isPlaceable = (d: Device) => !d.parent && ['router', 'switch', 'ap'].includes(d.kind)
+
+/** Puts a device on a floor, where there is room, or takes it out of the building. */
+export function placeOn(lab: Lab, id: string, floor: string | null): void {
+  const d = lab.devices.find((x) => x.id === id)
+  if (!d || d.floor === floor) return
+  d.floor = floor
+  if (!floor) return
+  const there = lab.devices.filter((x) => x.floor === floor && x.id !== id)
+  const room = (x: number, y: number) => Math.min(9, ...there.map((o) => Math.hypot(o.fx - x, o.fy - y)))
+  let best = -1
+  for (const y of [0.5, 0.25, 0.75, 0.12, 0.88]) for (const x of [0.5, 0.25, 0.75, 0.1, 0.9]) {
+    const r = Math.min(room(x, y), 0.24) // far enough is good enough: the first such place wins
+    if (r > best + 1e-9) { best = r; d.fx = x; d.fy = y }
+  }
+}
+
+export function removeFloor(lab: Lab, id: string): void {
+  lab.floors = lab.floors.filter((f) => f.id !== id)
+  for (const d of lab.devices) if (d.floor === id) d.floor = null
+}
+
 /** What the user told about who is plugged into what, except where cables say it already. */
 export function toldLinks(lab: Lab): { low: string; up: string }[] {
   const group = new Map(lab.devices.filter((d) => !d.parent).map((d) => [d.id, d.id]))
@@ -193,6 +221,7 @@ export function setParent(lab: Lab, id: string, parent: string | null): void {
   if (!d) return
   if (parent) {
     d.rack = null
+    d.floor = null
     lab.links = lab.links.filter((l) => l.a.device !== id && l.b.device !== id)
   } else {
     let host = lab.devices.find((x) => x.id === d.parent)

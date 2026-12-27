@@ -36,10 +36,10 @@ export function VlanList({ all, on, color, picked, onPick }: { all: Lane[]; on?:
   )
 }
 
-interface Row { key: string; net: string | null; vlan: string; name: string; subnet: string; source: string; port: string; auto: string }
+interface Row { key: string; net: string | null; vlan: string; name: string; subnet: string; source: string; port: string; color: string; auto: string }
 const rowsOf = (lab: Lab, subnets: Subnet[]): Row[] => {
   const all = lanes(lab, subnets)
-  const row = (l: Pick<Lane, 'id' | 'net' | 'vlan' | 'name' | 'cidr' | 'from'>): Row => ({ key: l.id, net: l.net?.id ?? null, vlan: l.vlan?.toString() ?? '', name: l.name, subnet: l.net?.subnet || l.cidr, source: l.net?.source ?? '', port: l.net?.port ?? '', auto: l.net?.source ? '' : l.from?.name ?? '' })
+  const row = (l: Pick<Lane, 'id' | 'net' | 'vlan' | 'name' | 'cidr' | 'from'>): Row => ({ key: l.id, net: l.net?.id ?? null, vlan: l.vlan?.toString() ?? '', name: l.name, subnet: l.net?.subnet || l.cidr, source: l.net?.source ?? '', port: l.net?.port ?? '', color: l.net?.color ?? '', auto: l.net?.source ? '' : l.from?.name ?? '' })
   return [...all.map(row), ...lab.networks.filter((n) => !all.some((l) => l.id === n.id)).map((n) => row({ id: n.id, net: n, vlan: n.vlan, name: n.name, cidr: n.subnet, from: undefined }))]
 }
 
@@ -78,7 +78,7 @@ function VlanDialog({ onClose }: { onClose: () => void }) {
           const vlan = r.vlan.trim() ? Number(r.vlan) : null
           const name = r.name.trim() || (vlan ? `VLAN ${vlan}` : r.subnet.trim())
           const n = l.networks.find((x) => x.id === r.net) ?? addNetwork(l, name, vlan)
-          Object.assign(n, { name, vlan, subnet: r.subnet.trim(), source: r.source || null, port: r.port.trim() })
+          Object.assign(n, { name, vlan, subnet: r.subnet.trim(), source: r.source || null, port: r.port.trim(), color: r.color || n.color })
         }
       })
       notify('VLANs saved')
@@ -90,9 +90,10 @@ function VlanDialog({ onClose }: { onClose: () => void }) {
       <form onSubmit={save}>
         <div><h2 id="vlans-title">VLANs</h2><p className="hint">What each VLAN is for, which device it comes from, and its port there.</p></div>
         <div className="vlan-rows">
-          <div className="vlan-row head" aria-hidden><span>VLAN</span><span>Used for</span><span>Subnet</span><span>Comes from</span><span>Port</span><i /></div>
+          <div className="vlan-row head" aria-hidden><i /><span>VLAN</span><span>Used for</span><span>Subnet</span><span>Comes from</span><span>Port</span><i /></div>
           {rows.map((r) => (
             <div className="vlan-row" key={r.key}>
+              <input type="color" aria-label="Colour" title="Colour" value={r.color || '#8b98a9'} onChange={(e) => set(r.key, { color: e.target.value })} />
               <input aria-label="VLAN number" className="mono" inputMode="numeric" maxLength={4} placeholder="ID" value={r.vlan} onChange={(e) => set(r.key, { vlan: e.target.value })} />
               <input aria-label="Used for" maxLength={100} placeholder="For example Cameras" value={r.name} onChange={(e) => set(r.key, { name: e.target.value })} />
               <input aria-label="Subnet" className="mono" maxLength={18} placeholder="192.168.1.0/24" value={r.subnet} onChange={(e) => set(r.key, { subnet: e.target.value })} />
@@ -106,7 +107,7 @@ function VlanDialog({ onClose }: { onClose: () => void }) {
           ))}
           {before && !rows.length && <p className="hint">No VLAN yet.</p>}
         </div>
-        <button type="button" className="add" onClick={() => setRows([...rows, { key: `new ${Date.now()}`, net: null, vlan: '', name: '', subnet: '', source: '', port: '', auto: '' }])}><Plus size={14} aria-hidden /> Add a VLAN</button>
+        <button type="button" className="add" onClick={() => setRows([...rows, { key: `new ${Date.now()}`, net: null, vlan: '', name: '', subnet: '', source: '', port: '', color: '', auto: '' }])}><Plus size={14} aria-hidden /> Add a VLAN</button>
         {error && <p className="error" role="alert">{error}</p>}
         <div className="types-buttons"><button type="button" onClick={onClose}>Cancel</button><button className="primary" disabled={!before}>Save VLANs</button></div>
       </form>

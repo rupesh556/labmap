@@ -9,7 +9,7 @@ import { applyPlan, planRefusal, readPlan } from './plan'
 import { foldGateways, lanes, lanesOn, mainWall, strayGateways } from './lanes'
 import {
   cablesLost, freeUnit, inSubnet, isIp, isSubnet, linkRefusal, newDevice, normalize, pairOf, parallelCables, pickPorts, portRanges, problems, rackRefusal,
-  removeDevice, removeNetwork, removeType, typeLabel, typeRefusal, removeRack, setMode, setParent, setTagged, setUntagged, setWiredPorts, uid, type Lab, newPort, type Kind, type Port, subnetRange, findPort, toldLinks, portVlans,
+  removeDevice, removeNetwork, removeType, typeLabel, typeRefusal, removeRack, setMode, setParent, setTagged, setUntagged, setWiredPorts, uid, type Lab, newPort, type Kind, type Port, subnetRange, findPort, placeOn, removeFloor, toldLinks, portVlans,
 } from './model'
 
 globalThis.crypto ??= webcrypto as Crypto
@@ -25,6 +25,7 @@ function lab(): Lab {
     racks: [],
     pairs: [],
     types: [],
+    floors: [],
   }
 }
 const end = (l: Lab, device: string, i = 0) => ({ device, port: l.devices.find((d) => d.id === device)!.ports[i].id })
@@ -165,7 +166,7 @@ test('older labs get what they lack', () => {
 
 /** Internet, two firewalls, a core switch, a floor switch; a PC in VLAN 10, a camera in VLAN 20. */
 function office() {
-  const l: Lab = { networks: [], devices: [], links: [], racks: [], pairs: [], types: [] }
+  const l: Lab = { networks: [], devices: [], links: [], racks: [], pairs: [], types: [], floors: [] }
   const net = (vlan: number) => { const id = `v${vlan}`; l.networks.push({ id, name: id, vlan, subnet: '', color: '#58a6ff', source: null, port: '' }); return id }
   const [v10, v20] = [net(10), net(20)]
   for (const [id, kind, n] of [['net', 'internet', 2], ['f1', 'router', 2], ['f2', 'router', 2], ['core', 'switch', 6], ['floor', 'switch', 4], ['pc', 'pc', 1], ['cam', 'camera', 1]] as const)
@@ -336,4 +337,16 @@ test('what a VLAN is for, where it comes from and its port', () => {
   assert.deepEqual([lanesOn(l, all, 'fw').length, lanesOn(l, all, 's').map((x) => x.vlan)], [3, [20]])
   removeDevice(l, 'fw')
   assert.equal(l.networks[1].source, null)
+})
+
+test('devices stand on the floors of the building', () => {
+  const l = lab()
+  l.floors = [{ id: 'g', name: 'Ground floor', plan: null, ratio: 1.6 }]
+  l.devices = Array.from({ length: 12 }, (_, i) => newDevice('switch', { id: `s${i}` }))
+  for (const d of l.devices) placeOn(l, d.id, 'g')
+  assert.equal(new Set(l.devices.map((d) => `${d.fx} ${d.fy}`)).size, 12) // none on top of another
+  setParent(l, 's1', 's0')
+  assert.equal(l.devices[1].floor, null)
+  removeFloor(l, 'g')
+  assert.ok(l.devices.every((d) => d.floor === null) && !l.floors.length)
 })

@@ -1,8 +1,6 @@
-import { ReactFlowProvider } from '@xyflow/react'
-import { ArrowLeftRight, Compass, EthernetPort, LayoutDashboard, LogOut, Map, Moon, Redo2, RefreshCw, Rotate3d, Search, Server, Sun, Table2, Undo2 } from 'lucide-react'
+import { ArrowLeftRight, Compass, EthernetPort, LayoutDashboard, LogOut, Moon, Redo2, RefreshCw, Rotate3d, Search, Server, Sun, Table2, Undo2, type LucideIcon } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, setLoggedOutHandler } from './api'
-import { Diagram, StatusDot } from './Diagram'
 import { Discover } from './Discover'
 import { Gate as GatePage } from './Gate'
 import { KindIcon } from './icons'
@@ -11,6 +9,7 @@ import { Overview } from './Overview'
 import { Panel } from './Panel'
 import { PortsView } from './Ports'
 import { Racks } from './Racks'
+import { StatusDot } from './Status'
 import { deleteSelected, useStore, type View } from './store'
 
 // three.js is large: only loaded when somebody opens the 3D view
@@ -90,9 +89,8 @@ function PasswordForm({ setup, onDone }: { setup: boolean; onDone: () => Promise
   )
 }
 
-const VIEWS: { id: View; label: string; Icon: typeof Map }[] = [
+const VIEWS: { id: View; label: string; Icon: LucideIcon }[] = [
   { id: 'overview', label: 'Overview', Icon: LayoutDashboard },
-  { id: 'diagram', label: 'Diagram', Icon: Map },
   { id: 'flow', label: '3D view', Icon: Rotate3d },
   { id: 'ports', label: 'Ports', Icon: EthernetPort },
   { id: 'racks', label: 'Racks', Icon: Server },
@@ -169,13 +167,12 @@ function Workspace({ onLogout }: { onLogout: () => void }) {
       </header>
       <div className="body">
         {view === 'overview' && <Overview />}
-        {view === 'diagram' && <ReactFlowProvider><Diagram /></ReactFlowProvider>}
         {view === 'flow' && <Suspense fallback={<main className="page"><p className="hint">Loading the 3D view…</p></main>}><Flow /></Suspense>}
         {view === 'ports' && <PortsView />}
         {view === 'racks' && <Racks />}
         {view === 'inventory' && <Inventory />}
         {view === 'discover' && <Discover />}
-        {(view === 'diagram' || (view === 'ports' ? selected?.type === 'link' : view !== 'flow' && view !== 'overview' && selected)) && <Panel />}
+        {(view === 'ports' ? selected?.type === 'link' : view !== 'flow' && view !== 'overview' && selected) && <Panel />}
       </div>
       {toast && <div className="toast" role="status">{toast}</div>}
     </div>

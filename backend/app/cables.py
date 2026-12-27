@@ -90,5 +90,5 @@ def conflicts(doc: dict, found: list[Cable]) -> list[str]:
     def name(end: tuple[str, str]) -> str:
         d = device[end[0]]
         return f"{d['name']} port {next(p['name'] for p in d['ports'] if p['id'] == end[1])}"
-    return [f"{name(a)} is connected to {name(b)}, but the diagram shows another cable there"
+    return [f"{name(a)} is connected to {name(b)}, but LabMap shows another cable there"
             for (a, b), there, _ in _plan(doc, found) if any(not k.get("auto") for k in there)]

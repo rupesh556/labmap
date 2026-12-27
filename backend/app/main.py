@@ -1,4 +1,5 @@
 import asyncio
+import secrets
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated
@@ -10,6 +11,7 @@ from pydantic import BaseModel, Field
 from . import auth, check, checker, db, pairs, scanner, subnets, survey, switches
 from .models import Lab
 
+MAX_PLAN = 5_000_000
 FRONTEND = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 
 
@@ -108,6 +110,29 @@ def put_lab(body: SaveLab):
         else:
             switches.put_back()
     return {"rev": rev}
+
+
+@api.post("/plans")
+async def add_plan(request: Request):
+    """The map of a floor, as a JPEG: the browser makes one of any picture."""
+    image = b""
+    async for part in request.stream():
+        image += part
+        if len(image) > MAX_PLAN:
+            raise HTTPException(413, "That picture is too large")
+    if not image.startswith(b"\xff\xd8\xff"):
+        raise HTTPException(400, "That is not a picture LabMap can use")
+    plan_id = secrets.token_hex(8)
+    await asyncio.to_thread(db.add_plan, plan_id, image)
+    return {"id": plan_id}
+
+
+@api.get("/plans/{plan_id}")
+def get_plan(plan_id: str):
+    image = db.plan(plan_id)
+    if image is None:
+        raise HTTPException(404, "No such map")
+    return Response(image, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff"})
 
 
 @api.get("/status")
