@@ -7,7 +7,10 @@ A self-hosted map of your homelab: a diagram that knows ports and VLANs, an inve
 - **Diagram**: add devices, drag cables from port to port, ports drawn like the real sockets, undo/redo, automatic arranging, PNG export, JSON backup
 - **Ports and VLANs**: every switch port with its mode (access or trunk), VLAN, tagged VLANs, speed, uplink mark and what is connected to it.
   Change many ports at once ("1-12, 15"), and see per VLAN which ports are in it. Cables take the network's colour, get thicker with speed, and trunks are drawn double
-- **Follows real switches**: reads ports, VLANs and links of managed switches over SNMP, so a change on the switch shows up here by itself
+- **3D view**: which way data goes from one device to another, port by port, and between VLANs through the working firewall. Shows what is plugged into
+  every switch (also what you never drew), trunk or access with the VLAN IDs, and how much data each cable carries each way
+- **Reads real switches**: ports, VLANs, links and traffic of managed switches over SNMP
+- **Checks when you ask**: press **Check network** and see what changed since the last time. In between, the picture stays as it was
 - **Cables between switches**: drawn automatically, port to port, and moved when the switches report another port
 - **Racks**: which device is in which unit
 - **VMs and containers** inside the device they run on
@@ -41,6 +44,10 @@ LabMap only reads (SNMP v2c, GETBULK); it can't change anything on a switch.
 2. In LabMap, add the switch and enter its IP address.
 3. Open **Ports**, choose the switch, press **Follow real switch** and enter the community.
 
+That reads the switch once. **Check network** at the top reads all of them again, looks which firewall is working, and lists what changed: VLANs, links,
+cables and takeovers. LabMap doesn't look by itself unless you turn on **Keep checking by itself** there. **Stop following** forgets the SNMP community
+but keeps everything that was read. The checks of single devices (ping, HTTP and so on) are separate, and run whenever you set them.
+
 The switch then decides mode, VLANs and speed of its ports. Port names, uplink marks and cables you draw stay yours.
 
 Once two or more switches are followed, LabMap draws the cables between them. LLDP names both ports exactly. Without LLDP it works them out
@@ -52,7 +59,8 @@ SNMP v2c isn't encrypted, and the community is stored readable in LabMap's datab
 
 ## Two firewalls, one standing by
 
-Select one of the firewalls in the diagram and choose the other one under **Failover**. LabMap then looks every 5 seconds which one is working.
+Select one of the firewalls in the diagram and choose the other one under **Failover**. **Check network** then finds out which one is working.
+With **Keep checking by itself** on, LabMap looks every 5 seconds, so it notices a takeover when it happens.
 It needs no login to the firewalls and works with any make, because it looks from outside:
 
 1. **Give each firewall an IP address of its own**, different from the one they share. If one stops answering three times in a row, the other one is working.
@@ -76,9 +84,11 @@ For live reload, run the backend as above and `npm run dev` in `frontend/`.
 | `backend/app/db.py` | SQLite; the lab is one JSON document with a revision number |
 | `backend/app/scanner.py`, `checker.py`, `probe.py` | Scan, status checks, and the probes both use |
 | `backend/app/pairs.py` | Which device of a failover pair is working |
+| `backend/app/check.py` | One look at everything, and what changed |
 | `backend/app/snmp.py`, `switches.py`, `cables.py` | SNMP reader, following switches, and finding the cables between them |
 | `frontend/src/model.ts` | The same rules in the browser, and the problem finder |
 | `frontend/src/store.ts` | State, undo/redo, autosave |
+| `frontend/src/graph.ts`, `hologram.ts`, `Flow.tsx` | The way data takes, the 3D drawing, and the page around it |
 | `frontend/src/Diagram.tsx`, `Ports.tsx`, `Racks.tsx`, `Panel.tsx`, `Inventory.tsx`, `Discover.tsx` | The views |
 
 ## Settings
@@ -87,7 +97,7 @@ For live reload, run the backend as above and `npm run dev` in `frontend/`.
 |---|---|---|
 | `LABMAP_DB` | `data/labmap.db` | Where the database is |
 | `LABMAP_CHECK_INTERVAL` | `60` | Seconds between checks of a device |
-| `LABMAP_SYNC_INTERVAL` | `60` | Seconds between reads of a followed switch (at least 15) |
+| `LABMAP_SYNC_INTERVAL` | `60` | Seconds between reads of a followed switch (at least 15), with **Keep checking by itself** on |
 | `HOST`, `PORT` | `127.0.0.1`, `8420` | For `start.sh` (Docker: `PORT` only) |
 
 ## Limits

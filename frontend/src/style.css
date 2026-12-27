@@ -54,9 +54,34 @@ input::placeholder { color: var(--neutral); }
 .dot.down { background: var(--down); box-shadow: 0 0 0 3px color-mix(in srgb, var(--down) 20%, transparent); }
 .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; border: 1px solid color-mix(in srgb, var(--text) 18%, transparent); flex: none; }
 
-.gate { min-height: 100vh; display: grid; place-items: center; padding: 16px; }
-.gate-card { width: min(360px, 100%); display: grid; gap: 16px; padding: 28px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+.gate { min-height: 100vh; min-height: 100dvh; display: grid; grid-template-columns: minmax(0, 1fr) minmax(340px, 34%); }
+.gate-story { display: flex; flex-direction: column; justify-content: center; align-items: center; gap: clamp(16px, 3vh, 32px); padding: clamp(20px, 4vh, 48px) 5vw; }
+.gate-story h1 { font-size: clamp(28px, 3.4vw, 46px); line-height: 1.08; max-width: 18ch; text-align: center; text-wrap: balance; }
+.gate-story svg { width: 100%; max-width: 680px; max-height: 56vh; font-size: 13px; }
+.gate-story ul { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; max-width: 760px; color: var(--muted); }
+.gate-story li b { display: block; color: var(--text); font-size: 16px; font-weight: 600; }
+.gate-story text { fill: var(--text); font-weight: 500; }
+.art-box { fill: var(--raised); stroke: var(--edge); }
+.art-port { fill: var(--edge); }
+.art-cable { fill: none; stroke: var(--accent); stroke-width: 2; }
+.art-cable > path:first-child { opacity: .4; }
+.gate-story .idle { opacity: .5; }
+.gate-story .idle .art-box, .art-cable.idle { stroke-dasharray: 5 5; stroke: var(--edge); }
+.art-data { stroke-width: 4; stroke-linecap: round; stroke-dasharray: 1 23; animation: data 1.6s linear infinite; }
+@keyframes data { to { stroke-dashoffset: -24; } }
+@media (prefers-reduced-motion: reduce) { .art-data { animation: none; } }
+.gate-side { display: grid; place-items: center; padding: 24px; background: var(--surface); border-left: 1px solid var(--line); }
+.gate-card { width: min(340px, 100%); display: grid; gap: 18px; }
+.gate-card h2 { font-size: 28px; }
 .gate-card p:not(.error) { color: var(--muted); }
+.gate-card input, .gate-card button { min-height: 44px; font-size: 16px; }
+@media (max-width: 1380px) { .tab span { display: none; } }
+@media (max-width: 1000px) { .check-network > button span { display: none; } }
+@media (max-width: 860px) {
+  .gate { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
+  .gate-side { order: -1; border-left: 0; border-bottom: 1px solid var(--line); }
+  .gate-story ul { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+}
 
 .app { height: 100vh; height: 100dvh; display: flex; flex-direction: column; }
 header { display: flex; align-items: center; gap: 8px; padding: 0 12px; min-height: 50px; background: var(--surface); border-bottom: 1px solid var(--line); }
@@ -350,6 +375,49 @@ h4 { margin: 0 0 4px; font-size: 12px; font-weight: 400; color: var(--muted); }
 .loose-device { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; cursor: grab; }
 .loose-device select { width: 110px; }
 
+.check-network { position: relative; }
+.check-box { position: absolute; top: calc(100% + 8px); right: 0; z-index: 30; width: min(360px, calc(100vw - 24px)); max-height: 70vh; overflow-y: auto; display: grid; gap: 12px; padding: 16px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 10px 30px #0005; }
+.check-box ul { display: grid; gap: 4px; margin-top: 6px; }
+.check-box li { padding-left: 12px; border-left: 2px solid var(--accent); overflow-wrap: anywhere; }
+.turning { animation: turn 1.2s linear infinite; }
+@keyframes turn { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { .turning { animation: none; } }
+
+/* The 3D view is a hologram in both themes: light on a dark stage */
+.flow { flex: 1; min-width: 0; display: flex; }
+.flow > .panel { width: 340px; }
+.holo { flex: 1; min-width: 0; position: relative; overflow: hidden; color: #e4fbfb; background: radial-gradient(ellipse at 50% 78%, #0b3f44 0, #05211f 38%, #031316 72%); }
+.holo-stage { position: absolute; inset: 0; }
+.holo-stage canvas { display: block; touch-action: none; cursor: grab; }
+.holo-tags { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.holo-tag { position: absolute; left: 0; top: 0; white-space: nowrap; font-size: 13px; font-weight: 500; line-height: 1.25; text-align: center; text-shadow: 0 0 6px #001, 0 0 3px #001; }
+.holo-tag[hidden] { display: none; }
+.holo-tag small { display: block; font-size: 12px; font-weight: 400; color: #93bfc1; }
+.holo-tag.dim { opacity: .5; }
+.holo-tag.off, .holo-tag.off small { color: #ff8a8a; }
+.holo-tag.port { padding: 0 6px; font: 500 12px/18px 'Fira Code', ui-monospace, monospace; background: #74f1ff; color: #002222; border-radius: 3px; text-shadow: none; }
+.holo-hint { position: absolute; left: 16px; bottom: 16px; right: 240px; color: #93bfc1; font-size: 13px; pointer-events: none; }
+.holo-tools { position: absolute; right: 14px; bottom: 12px; display: flex; gap: 8px; }
+.holo-tools button { background: #0b2f30; border-color: #1c4a4c; }
+.holo-tools button:hover:not(:disabled) { background: #12494b; border-color: #74f1ff; }
+.holo-tip { position: absolute; left: 0; top: 0; max-width: 260px; display: grid; padding: 8px 12px; background: #062a2c; border: 1px solid #74f1ff; border-radius: 6px; font-size: 13px; pointer-events: none; }
+.holo-broken { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; }
+.stops { list-style: none; margin: 0; padding: 0; }
+.stops li { position: relative; display: grid; padding: 0 0 12px 22px; }
+.stops li::before { content: ''; position: absolute; left: 3px; top: 6px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+.stops li:not(:last-child)::after { content: ''; position: absolute; left: 6px; top: 16px; bottom: -4px; border-left: 2px solid var(--line); }
+.stops span { color: var(--muted); font-size: 13px; }
+.plugged li { display: grid; grid-template-columns: minmax(44px, auto) minmax(0, 1fr); gap: 0 10px; padding: 6px 0; border-bottom: 1px solid var(--line); align-items: baseline; }
+.plugged button { overflow-wrap: anywhere; justify-content: start; }
+.plugged .vlans { font-size: 12px; color: var(--text); }
+.plugged small { color: var(--muted); }
+.plugged span { grid-column: 2; display: flex; align-items: center; gap: 3px; color: var(--muted); font-size: 12px; }
+.plugged span svg:not(:first-child) { margin-left: 8px; }
+.vlan-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.vlan-chips button { font-size: 13px; padding: 5px 10px; }
+.vlan-chips button[aria-pressed=true] { border-color: var(--accent); }
+
 @media (max-width: 860px) {
   .palette { width: 52px; }
   .palette h2, .palette p, .palette span, .tab span, .tally { display: none; }
@@ -364,12 +432,25 @@ h4 { margin: 0 0 4px; font-size: 12px; font-weight: 400; color: var(--muted); }
   .rail h2, .rail .mini { display: none; }
   .port-table { overflow-x: auto; }
   .find { width: 130px; }
+  header { flex-wrap: wrap; gap: 2px; padding: 4px; }
+  header nav { order: 1; flex-basis: 100%; justify-content: space-between; }
+  .takeover:not(.role) span { display: none; }
+}
+@media (max-width: 860px) {
+  .flow { flex-direction: column; }
+  .flow > .panel.panel { display: flex; position: static; width: auto; flex: 1; min-height: 0; border-left: 0; border-top: 1px solid var(--line); }
+  .holo { flex: 0 0 52%; }
+  .holo-hint, .holo-tag small, .holo-tag.dim { display: none; }
+  .check-network > button span { display: none; }
+  .check-box { position: fixed; top: 58px; right: 12px; left: 12px; width: auto; }
 }
 @media (max-width: 480px) {
   .brand, .save:not(.bad) { display: none; }
   .tab { padding: 6px 8px; }
   .find { flex: 1; width: auto; min-width: 60px; margin: 0; }
   .find input { padding-right: 4px; }
-  header { gap: 2px; padding: 0 4px; }
+  header { gap: 2px; }
+  .holo-tag { font-size: 11px; }
+  .holo-tag.port { padding: 0 3px; font-size: 10px; line-height: 14px; }
 }
 td select { min-width: 130px; }

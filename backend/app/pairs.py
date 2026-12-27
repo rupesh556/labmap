@@ -75,7 +75,8 @@ def _reads(after: float) -> tuple[dict[str, dict], bool]:
             for i, r in good.items() if r["began"] > after}, any(r["began"] <= after for r in good.values())
 
 
-async def _look(pair: dict, doc: dict, own: dict[str, tuple]) -> None:
+async def _look(pair: dict, doc: dict, own: dict[str, tuple]) -> bool:
+    """False when one of the two missed a ping, but not yet often enough to be sure."""
     device = {d["id"]: d for d in doc["devices"]}
 
     async def answer(i: str) -> tuple[bool | None, bool]:
@@ -93,7 +94,7 @@ async def _look(pair: dict, doc: dict, own: dict[str, tuple]) -> None:
     old = states.get(pair["id"])
     if a_wait or b_wait:
         if old:
-            return  # keep the last answer until it is sure
+            return False  # keep the last answer until it is sure
         new = {"active": None, "reason": "Checking…", "down": []}
     else:
         mac = scanner.arp_table().get(pair["ip"], "") if up else ""
@@ -101,34 +102,57 @@ async def _look(pair: dict, doc: dict, own: dict[str, tuple]) -> None:
         new = decide(pair, doc, {pair["primary"]: a, pair["standby"]: b}, mac, reads)
         if waiting and old and old["active"] and not new["active"] and not new["down"]:
             new = old | {"down": []}
-    states[pair["id"]] = new | {"answers": up}
+    states[pair["id"]] = new = new | {"answers": up}
+    if new != old:
+        await asyncio.to_thread(db.keep_seen, "pair", pair["id"], new)
     if new["active"]:
         if await asyncio.to_thread(db.add_takeover, pair["id"], new["active"]):
             _changed[pair["id"]] = time.time()
             switches.read_again_soon()
+    return not (a_wait or b_wait)
 
 
-async def look() -> None:
+async def look() -> bool:
     _, doc = await asyncio.to_thread(db.load_lab)
     pairs = doc.get("pairs", [])
     for gone in states.keys() - {p["id"] for p in pairs}:
         del states[gone]
+        await asyncio.to_thread(db.forget_seen, "pair", gone)
     own = checker.targets(doc)
-    for result in await asyncio.gather(*(_look(p, doc, own) for p in pairs), return_exceptions=True):
+    sure = await asyncio.gather(*(_look(p, doc, own) for p in pairs), return_exceptions=True)
+    for result in sure:
         if isinstance(result, Exception):
             log.error("Looking at a failover pair failed: %r", result)
+    return all(sure)
+
+
+async def look_once() -> None:
+    """Looks until it is sure who works, right after the switches were read."""
+    _misses.clear()
+    _changed.clear()  # what the switches told is new
+    for _ in range(FAILURES):
+        if await look():
+            break
+
+
+def load() -> None:
+    """Takes up what was last seen, after a restart."""
+    states.clear()
+    states.update(db.load_seen("pair"))
 
 
 def state() -> dict:
     history = db.takeovers()
-    return {i: s | {"history": history.get(i, [])} for i, s in list(states.items())}
+    pairs = {p["id"] for p in db.load_lab()[1].get("pairs", [])}
+    return {i: s | {"history": history.get(i, [])} for i, s in list(states.items()) if i in pairs}
 
 
 async def run() -> None:
     while True:
         started = time.monotonic()
         try:
-            await look()
+            if await asyncio.to_thread(db.setting, "auto") == "1":
+                await look()
         except Exception:
             log.exception("Looking at the failover pairs failed")
         await asyncio.sleep(max(1, INTERVAL - (time.monotonic() - started)))

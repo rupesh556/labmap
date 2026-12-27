@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, expires REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS switches (device_id TEXT PRIMARY KEY, community TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS takeovers (id INTEGER PRIMARY KEY, pair_id TEXT NOT NULL, device_id TEXT NOT NULL, at REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS seen (kind TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (kind, id));
 CREATE TABLE IF NOT EXISTS discovered (
     id INTEGER PRIMARY KEY,
     ip TEXT NOT NULL,
@@ -76,6 +77,33 @@ def save_synced(rev: int, doc: dict) -> bool:
     """Saves what a switch changed, if the lab is still at `rev`."""
     with connect() as con:
         return con.execute("UPDATE lab SET rev = rev + 1, doc = ? WHERE rev = ?", (json.dumps(doc), rev)).rowcount > 0
+
+
+def setting(key: str) -> str | None:
+    with connect() as con:
+        row = con.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+    return row["value"] if row else None
+
+
+def set_setting(key: str, value: str) -> None:
+    with connect() as con:
+        con.execute("INSERT OR REPLACE INTO settings VALUES (?, ?)", (key, value))
+
+
+def keep_seen(kind: str, id: str, data: dict) -> None:
+    """Keeps what was last seen of a switch or a failover pair, so that it can still be shown after a restart."""
+    with connect() as con:
+        con.execute("INSERT OR REPLACE INTO seen VALUES (?, ?, ?)", (kind, id, json.dumps(data)))
+
+
+def load_seen(kind: str) -> dict[str, dict]:
+    with connect() as con:
+        return {r["id"]: json.loads(r["data"]) for r in con.execute("SELECT * FROM seen WHERE kind = ?", (kind,))}
+
+
+def forget_seen(kind: str, id: str) -> None:
+    with connect() as con:
+        con.execute("DELETE FROM seen WHERE kind = ? AND id = ?", (kind, id))
 
 
 def switch_communities() -> dict[str, str]:

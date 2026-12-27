@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import { webcrypto } from 'node:crypto'
 import { test } from 'node:test'
+import type { PairState, Sync } from './api'
+import { buildGraph, route, waiting } from './graph'
 import {
   cablesLost, freeUnit, inSubnet, isIp, isSubnet, linkRefusal, newDevice, normalize, pairOf, parallelCables, pickPorts, portRanges, problems, rackRefusal,
-  removeDevice, removeNetwork, removeRack, setMode, setParent, setTagged, setUntagged, setWiredPorts, uid, type Lab,
+  removeDevice, removeNetwork, removeRack, setMode, setParent, setTagged, setUntagged, setWiredPorts, uid, type Lab, newPort, findPort, portVlans,
 } from './model'
 
 globalThis.crypto ??= webcrypto as Crypto
@@ -152,4 +154,57 @@ test('older labs get what they lack', () => {
   assert.deepEqual(normalize(old), l)
   old.devices[0].ports[0].tagged = ['iot']
   assert.equal(normalize(old).devices[0].ports[0].mode, 'trunk')
+})
+
+/** Internet, two firewalls, a core switch, a floor switch; a PC in VLAN 10, a camera in VLAN 20. */
+function office() {
+  const l: Lab = { networks: [], devices: [], links: [], racks: [], pairs: [] }
+  const net = (vlan: number) => { const id = `v${vlan}`; l.networks.push({ id, name: id, vlan, subnet: '', color: '#58a6ff' }); return id }
+  const [v10, v20] = [net(10), net(20)]
+  for (const [id, kind, n] of [['net', 'internet', 2], ['f1', 'router', 2], ['f2', 'router', 2], ['core', 'switch', 6], ['floor', 'switch', 4], ['pc', 'pc', 1], ['cam', 'camera', 1]] as const)
+    l.devices.push(newDevice(kind, { id, name: id, ports: Array.from({ length: n }, (_, i) => ({ ...newPort(String(i + 1)), id: String(i + 1), ifindex: kind === 'switch' ? i + 1 : null })) }))
+  const join = (a: string, b: string) => { const [x, y] = [a, b].map((s) => { const [device, port] = s.split(' '); return { device, port } }); l.links.push({ id: `${a}-${b}`, a: x, b: y, label: '', lacp: false, auto: false }) }
+  join('net 1', 'f1 1'); join('net 2', 'f2 1'); join('f1 2', 'core 1'); join('f2 2', 'core 2'); join('core 3', 'floor 1'); join('floor 2', 'pc 1'); join('floor 3', 'cam 1')
+  const port = (d: string, p: string) => findPort(l, { device: d, port: p })!
+  for (const p of [port('core', '1'), port('core', '2'), port('core', '3'), port('floor', '1')]) Object.assign(p, { mode: 'trunk', tagged: [v10, v20] })
+  port('floor', '2').untagged = v10
+  port('floor', '3').untagged = v20
+  port('core', '5').untagged = v10
+  l.pairs = [{ id: 'p', primary: 'f1', standby: 'f2', ip: '' }]
+  return { l, port }
+}
+const via = (hops: ReturnType<typeof route>) => hops?.map((h) => (h.reverse ? h.edge.a : h.edge.b).node).join(' ')
+
+test('the way data takes: through the working firewall, and between VLANs too', () => {
+  const { l, port } = office()
+  const g = buildGraph(l, {})
+  const f1 = waiting(l, {}, null)
+  assert.equal(via(route(l, g, 'pc', 'net', f1)), 'floor core f1 net')
+  assert.equal(via(route(l, g, 'net', 'pc', f1)), 'f1 core floor pc')
+  assert.equal(via(route(l, g, 'pc', 'cam', f1)), 'floor core f1 core floor cam')
+  assert.equal(via(route(l, g, 'pc', 'net', waiting(l, {}, 'f1'))), 'floor core f2 net')
+  assert.equal(via(route(l, g, 'pc', 'net', waiting(l, { p: { active: 'f2' } as PairState }, null))), 'floor core f2 net')
+  assert.equal(via(route(l, g, 'f2', 'core', f1)), 'core')
+  // The trunk doesn't carry the PC's VLAN: no way
+  port('core', '3').tagged = ['v20']
+  assert.equal(route(l, buildGraph(l, {}), 'pc', 'net', f1), null)
+  assert.equal(route(l, g, 'pc', 'pc', f1), null)
+})
+
+test('the 3D view shows what a switch sees, and which way the measured data goes', () => {
+  const { l, port } = office()
+  const sync: Sync = { following: true, read: 1, error: '', up: { 1: true, 4: false, 5: true, 6: true }, traffic: { 1: [80, 5], 5: [1, 2] }, seen: { 5: { count: 1, names: ['nas'], neighbour: '' } } }
+  const g = buildGraph(l, { core: sync })
+  const core = g.edges.find((e) => e.id === 'f1 2-core 1')!
+  assert.deepEqual([core.there, core.back], [80, 5]) // into the core from the firewall, and out to it
+  const nas = g.edges.find((e) => e.b.node === 'core:5')!
+  assert.deepEqual([nas.there, nas.back, g.nodes.get('core:5')!.name, g.nodes.get('core:6')!.name], [2, 1, 'nas', 'Unknown device'])
+  assert.equal(g.nodes.has('core:4'), false)
+  assert.equal(via(route(l, g, 'pc', 'core:5', waiting(l, {}, null))), 'floor core core:5')
+  const places = [...g.nodes.values()]
+  assert.ok(g.nodes.get('net')!.y > g.nodes.get('f1')!.y && g.nodes.get('f1')!.y > g.nodes.get('core')!.y && g.nodes.get('core')!.y > g.nodes.get('floor')!.y)
+  for (const a of places) for (const b of places)
+    assert.ok(a === b || a.y !== b.y || Math.abs(a.z - b.z) > 0.6 || Math.abs(a.x - b.x) >= (a.w + b.w) / 2, `${a.name} is on ${b.name}`)
+  assert.equal(portVlans(l, port('floor', '2')), 'Access, VLAN 10')
+  assert.equal(portVlans(l, port('core', '1')), 'Trunk, tagged 10 20')
 })

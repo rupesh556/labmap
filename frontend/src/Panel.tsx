@@ -134,6 +134,7 @@ function Failover({ d, lab }: { d: Device; lab: Lab }) {
   const { change, select } = useStore.getState()
   const pair = pairOf(lab, d.id)
   const state = useStore((s) => (pair ? s.pairs[pair.id] : undefined))
+  const auto = useStore((s) => !!s.check?.auto)
   const name = (id: string) => lab.devices.find((x) => x.id === id)?.name ?? 'A deleted device'
   if (!pair) {
     const free = lab.devices.filter((x) => x.id !== d.id && x.kind === 'router' && !pairOf(lab, x.id))
@@ -158,7 +159,7 @@ function Failover({ d, lab }: { d: Device; lab: Lab }) {
       <p>Paired with <button className="text link" onClick={() => select({ type: 'device', id: other })}>{name(other)}</button></p>
       {state && (
         <div className={`pair-state ${state.active === pair.standby || !state.active ? 'odd' : ''}`}>
-          <b>{state.active ? `${name(state.active)} is working now` : "Can't tell which one is working"}</b>
+          <b>{state.active ? `${name(state.active)} ${auto ? 'is working now' : 'was working at the last check'}` : "Can't tell which one is working"}</b>
           <small>{state.reason}.</small>
           {state.down.map((id) => id !== state.active && <small key={id}>{name(id)} is off or unreachable{state.active ? ', so there is no backup right now' : ''}.</small>)}
           {state.answers === false && <small>The shared IP address doesn't answer a ping.</small>}
@@ -307,7 +308,7 @@ function Ports({ d, lab }: { d: Device; lab: Lab }) {
         )
       })}
       {!all && <button onClick={() => setAll(true)}>Show {d.ports.length - busy.length} free ports</button>}
-      {!sync && <div className="row">
+      {!sync?.following && <div className="row">
         <input type="number" min={1} max={48} value={count} aria-label="How many ports to add" onChange={(e) => setCount(Math.max(1, Math.min(48, Number(e.target.value) || 1)))} />
         <button onClick={addPorts}><Plus size={14} aria-hidden /> Add {count === 1 ? 'port' : 'ports'}</button>
       </div>}

@@ -25,6 +25,9 @@ IF_DESCR = (1, 3, 6, 1, 2, 1, 2, 2, 1, 2)
 IF_HIGH_SPEED = (1, 3, 6, 1, 2, 1, 31, 1, 1, 1, 15)
 IF_STACK = (1, 3, 6, 1, 2, 1, 31, 1, 2, 1, 3)
 IF_MAC = (1, 3, 6, 1, 2, 1, 2, 2, 1, 6)
+# Bytes in and out: the 64-bit counters, and those of older switches
+OCTETS = ((1, 3, 6, 1, 2, 1, 31, 1, 1, 1, 6), (1, 3, 6, 1, 2, 1, 31, 1, 1, 1, 10))
+OCTETS_32 = ((1, 3, 6, 1, 2, 1, 2, 2, 1, 10), (1, 3, 6, 1, 2, 1, 2, 2, 1, 16))
 # LLDP-MIB: the switch's own port ids, and its neighbours by (time, local port, number)
 LLDP_PORT_ID = (1, 0, 8802, 1, 1, 2, 1, 3, 7, 1, 3)
 LLDP_CHASSIS = (1, 0, 8802, 1, 1, 2, 1, 4, 1, 1, 5)
@@ -47,6 +50,7 @@ LAG_OF_PORT = (1, 2, 840, 10006, 300, 43, 1, 2, 1, 1, 13)
 
 ETHERNET, LAG = {6, 62, 69, 117}, 161
 UP, NOT_PRESENT = 1, 6
+MEASURE = 5  # seconds between the two looks at the counters
 
 # What the last read of each device gave: when, the error, and which ports have a link
 results: dict[str, dict] = {}
@@ -106,6 +110,33 @@ async def _seen(r: snmp.Reader) -> dict[int, set[str]]:
     return found
 
 
+async def _traffic(r: snmp.Reader) -> dict[int, list[float]]:
+    """Mbit/s in and out of each port, by ifindex, measured over a few seconds. A bonus too."""
+    try:
+        async with asyncio.timeout(MEASURE + 15):
+            for oids, size in ((OCTETS, 2**64), (OCTETS_32, 2**32)):
+                looks = []
+                for wait in (0, MEASURE):
+                    if wait and not looks[0][0][1]:
+                        break
+                    await asyncio.sleep(wait)
+                    # Each direction has its own clock: a slow switch takes a while to list a column
+                    look = []
+                    for oid in oids:
+                        rows = await r.walk(oid)
+                        look.append((time.monotonic(), {k[0]: v for k, v in rows.items() if v is not None}))
+                    looks.append(look)
+                if len(looks) == 2:
+                    rate = [{i: (v - old[i]) % size * 8 / 1e6 / (t2 - t1) for i, v in new.items() if i in old}
+                            for (t1, old), (t2, new) in zip(*looks)]
+                    # A counter that was reset in between looks like an impossible speed
+                    return {i: [round(rate[0][i], 2), round(rate[1][i], 2)] for i in rate[0].keys() & rate[1].keys()
+                            if max(rate[0][i], rate[1][i]) < 400_000}
+    except (snmp.SnmpError, TimeoutError):
+        pass
+    return {}
+
+
 async def read(ip: str, community: str, port: int = 161) -> dict:
     """The switch's ports and VLANs. Raises SnmpError rather than return half a picture."""
     async with snmp.Reader(ip, community, port) as r:
@@ -127,6 +158,7 @@ async def read(ip: str, community: str, port: int = 161) -> dict:
         labels = {i: {_text(names.get(i)).lower(), _text(descr.get(i)).lower(), _mac(macs.get(i))} - {""}
                   for i, t in types.items() if t in ETHERNET}
         neighbours = await _neighbours(r, labels, base)
+        traffic = await _traffic(r)
 
     vlans = sorted(v for v in egress if 1 <= v <= 4094)
     base_of = {index: number for number, index in base.items()}
@@ -154,7 +186,7 @@ async def read(ip: str, community: str, port: int = 161) -> dict:
         ports.append({
             "ifindex": i, "name": text[i][:20], "labels": sorted(labels[i]), "group": member_of.get(i, i),
             "neighbour": neighbours.get(i), "seen": sorted(seen.get(number, ())),
-            "up": oper.get(i) == UP, "speed": mbit if mbit in SPEEDS else None,
+            "traffic": traffic.get(i), "up": oper.get(i) == UP, "speed": mbit if mbit in SPEEDS else None,
             "untagged": native, "tagged": tagged,
         })
     return {"ports": ports, "vlans": {v: vlan_names.get(v, "") for v in vlans},
@@ -196,14 +228,20 @@ def apply(doc: dict, device_id: str, snap: dict) -> dict:
     return Lab.model_validate(lab).model_dump()
 
 
-def _store(device_id: str, snap: dict) -> None:
+def _telling(doc: dict, since: float) -> dict[str, dict]:
+    """What the followed switches told after `since`. Old answers could put a cable back where it was."""
+    inside = {d["id"] for d in doc["devices"] if d.get("parent")}
+    followed = targets(doc)
+    return {i: r["snap"] for i, r in list(results.items())
+            if r["snap"] and not r["error"] and r["began"] >= since and i in followed and i not in inside}
+
+
+def _store(device_id: str, snap: dict, since: float = 0) -> None:
     global found
     for _ in range(5):
         rev, doc = db.load_lab()
         inside = {d["id"] for d in doc["devices"] if d.get("parent")}
-        # Only switches that answer now: an old answer could put a cable back where it was
-        snaps = {i: r["snap"] for i, r in results.items() if r["snap"] and not r["error"]} | {device_id: snap}
-        found = cables.find({i: s for i, s in snaps.items() if i not in inside})
+        found = cables.find(_telling(doc, since) | ({} if device_id in inside else {device_id: snap}))
         new = Lab.model_validate(cables.draw(apply(doc, device_id, snap), found)).model_dump()
         if new == Lab.model_validate(doc).model_dump() or db.save_synced(rev, new):
             return
@@ -215,17 +253,36 @@ def targets(doc: dict) -> dict[str, tuple[str, str]]:
     return {d["id"]: (d["ip"], communities[d["id"]]) for d in doc["devices"] if d["id"] in communities}
 
 
-async def sync(device_id: str, ip: str, community: str) -> None:
-    old = results.get(device_id, {})
-    result = {"target": (ip, community), "checked": time.time(), "began": time.time(), "error": "", "read": old.get("read"), "up": {}, "seen": {}, "snap": None}
+def _shown(snap: dict) -> dict:
+    ports = snap["ports"]
+    return {"snap": snap, "up": {p["ifindex"]: p["up"] for p in ports},
+            "seen": {p["ifindex"]: p["seen"] for p in ports if p["seen"] or p["neighbour"]},
+            "neighbours": {p["ifindex"]: p["neighbour"] for p in ports},
+            "traffic": {p["ifindex"]: p["traffic"] for p in ports if p.get("traffic")}}
+
+
+def load() -> None:
+    """Takes up what was last seen, after a restart."""
+    global found
+    results.clear()
+    for device_id, r in db.load_seen("switch").items():
+        r["snap"]["vlans"] = {int(v): name for v, name in r["snap"]["vlans"].items()}
+        results[device_id] = {"target": None, "checked": 0, "began": r["read"], "read": r["read"], "error": ""} | _shown(r["snap"])
+    _, doc = db.load_lab()
+    found = cables.find(_telling(doc, 0))
+
+
+async def sync(device_id: str, ip: str, community: str, since: float = 0) -> None:
+    # After a failure, what was seen before stays in view
+    old = results.get(device_id) or {"read": None, "up": {}, "seen": {}, "neighbours": {}, "traffic": {}, "snap": None}
+    result = old | {"target": (ip, community), "checked": time.time(), "began": time.time(), "error": ""}
     try:
         if not ip or not ipaddress.IPv4Address(ip).is_private:
             raise snmp.SnmpError("Give the switch its private IP address first")
         snap = await asyncio.wait_for(read(ip, community), 60)
-        await asyncio.to_thread(_store, device_id, snap)
-        result |= {"read": time.time(), "up": {p["ifindex"]: p["up"] for p in snap["ports"]},
-                   "seen": {p["ifindex"]: p["seen"] for p in snap["ports"] if p["seen"] or p["neighbour"]},
-                   "neighbours": {p["ifindex"]: p["neighbour"] for p in snap["ports"]}, "snap": snap}
+        await asyncio.to_thread(_store, device_id, snap, since)
+        result |= {"read": time.time()} | _shown(snap)
+        await asyncio.to_thread(db.keep_seen, "switch", device_id, {"read": result["read"], "snap": snap})
     except TimeoutError:
         result["error"] = "The switch answers too slowly"
     except (snmp.SnmpError, OSError) as e:
@@ -243,18 +300,42 @@ def read_again_soon() -> None:
 
 async def sync_due(now: float) -> None:
     _, doc = await asyncio.to_thread(db.load_lab)
+    await asyncio.to_thread(_forget, doc)
     wanted = await asyncio.to_thread(targets, doc)
-    for gone in results.keys() - wanted.keys():
-        del results[gone]
     due = [(i, t) for i, t in wanted.items()
            if i not in results or results[i]["target"] != t or now - results[i]["checked"] >= INTERVAL]
+    await _sync(due, now - 3 * INTERVAL - 60)
+
+
+async def _sync(due: list[tuple], since: float) -> None:
     limit = asyncio.Semaphore(8)
 
     async def one(device_id: str, target: tuple[str, str]) -> None:
         async with limit:
-            await sync(device_id, *target)
+            await sync(device_id, *target, since)
 
     await asyncio.gather(*(one(*d) for d in due))
+
+
+async def sync_all() -> None:
+    """Reads every followed switch once."""
+    _, doc = await asyncio.to_thread(db.load_lab)
+    await asyncio.to_thread(_forget, doc)
+    wanted = await asyncio.to_thread(targets, doc)
+    await _sync(list(wanted.items()), time.time())
+
+
+def _forget(doc: dict) -> None:
+    for gone in results.keys() - {d["id"] for d in doc["devices"]}:
+        del results[gone]
+        db.forget_seen("switch", gone)
+
+
+def put_back() -> None:
+    """After a save that didn't know yet what was read: enters it again."""
+    _, doc = db.load_lab()
+    for device_id, snap in _telling(doc, 0).items():
+        _store(device_id, snap)
 
 
 def _known_first(macs: list[str], names: dict[str, str]) -> list[str]:
@@ -273,9 +354,10 @@ def state() -> dict:
     device = {d["id"]: d["name"] for d in doc["devices"]}
     names |= {mac: device[i] for i, r in list(results.items()) if r["snap"] and i in device for mac in r["snap"]["macs"]}
     shown = {}
-    for i in targets(doc):
+    followed = targets(doc)
+    for i in [d for d in device if d in followed or (d in results and results[d]["snap"])]:
         r = results.get(i, {})
-        shown[i] = {"read": r.get("read"), "error": r.get("error", ""), "up": r.get("up", {}),
+        shown[i] = {"following": i in followed, "traffic": r.get("traffic", {}), "read": r.get("read"), "error": r.get("error", ""), "up": r.get("up", {}),
                     "seen": {p: {"count": len(macs), "names": _known_first(macs, names),
                              "neighbour": _neighbour(r["neighbours"].get(p), names)} for p, macs in r.get("seen", {}).items()}}
     return {"rev": rev, "switches": shown, "conflicts": cables.conflicts(doc, found)}
@@ -284,7 +366,8 @@ def state() -> dict:
 async def run() -> None:
     while True:
         try:
-            await sync_due(time.time())
+            if await asyncio.to_thread(db.setting, "auto") == "1":
+                await sync_due(time.time())
         except Exception:
             log.exception("Reading the switches failed")
         await asyncio.sleep(2)

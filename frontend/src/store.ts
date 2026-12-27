@@ -1,10 +1,10 @@
 import { create } from 'zustand'
-import { api, ApiError, type PairState, type Status, type Sync, type SyncState } from './api'
+import { api, ApiError, type CheckState, type PairState, type Status, type Sync, type SyncState } from './api'
 import { normalize, removeDevice, type Lab, type Port } from './model'
 
 export type Selection = { type: 'device' | 'link'; id: string } | null
 export type SaveState = 'saved' | 'saving' | 'error' | 'conflict'
-export type View = 'diagram' | 'ports' | 'racks' | 'inventory' | 'discover'
+export type View = 'diagram' | 'flow' | 'ports' | 'racks' | 'inventory' | 'discover'
 
 interface Store {
   lab: Lab
@@ -16,7 +16,8 @@ interface Store {
   statuses: Record<string, Status>
   /** Failover pairs, by id. */
   pairs: Record<string, PairState>
-  /** Devices that follow a real switch. */
+  check: CheckState | null
+  /** Devices that follow a real switch, or did: what it said last. */
   syncs: Record<string, Sync>
   /** Cables the switches report where the user has drawn another one. */
   conflicts: string[]
@@ -89,7 +90,7 @@ export const useStore = create<Store>((set, get) => {
   }
   return {
     lab: { networks: [], devices: [], links: [], racks: [], pairs: [] },
-    rev: 0, past: [], future: [], save: 'saved', saveError: '', statuses: {}, pairs: {}, syncs: {}, conflicts: [], selected: null, view: 'diagram', lit: null, goal: null, theme: 'dark', toast: '',
+    rev: 0, past: [], future: [], save: 'saved', saveError: '', statuses: {}, pairs: {}, check: null, syncs: {}, conflicts: [], selected: null, view: 'diagram', lit: null, goal: null, theme: 'dark', toast: '',
     load: async () => {
       const { rev, doc } = await api.getLab()
       clearTimeout(timer)
@@ -152,7 +153,7 @@ export const useStore = create<Store>((set, get) => {
 })
 
 /** The real switch decides this port's mode, VLANs and speed. */
-export const isSynced = (sync: Sync | undefined, p: Port) => !!sync && p.ifindex !== null
+export const isSynced = (sync: Sync | undefined, p: Port) => !!sync?.following && p.ifindex !== null
 
 export function deleteSelected() {
   const { selected, change } = useStore.getState()

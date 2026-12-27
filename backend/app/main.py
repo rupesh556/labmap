@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Respons
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import auth, checker, db, pairs, scanner, switches
+from . import auth, check, checker, db, pairs, scanner, switches
 from .models import Lab
 
 FRONTEND = Path(__file__).resolve().parents[2] / "frontend" / "dist"
@@ -16,6 +16,8 @@ FRONTEND = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     db.init()
+    switches.load()
+    pairs.load()
     tasks = [asyncio.create_task(checker.run()), asyncio.create_task(switches.run()), asyncio.create_task(pairs.run())]
     yield
     await scanner.stop()
@@ -46,6 +48,10 @@ class ScanRequest(BaseModel):
 
 class SwitchLogin(BaseModel):
     community: Annotated[str, Field(min_length=1, max_length=100)]
+
+
+class Auto(BaseModel):
+    auto: bool
 
 
 class HostPatch(BaseModel):
@@ -90,7 +96,11 @@ def put_lab(body: SaveLab):
     if rev is None:
         raise HTTPException(409, "The lab was changed in another window")
     if rev > body.rev + 1:
-        switches.read_again_soon()  # this save has undone what they changed meanwhile
+        # This save has undone what the switches changed meanwhile
+        if check.auto():
+            switches.read_again_soon()
+        else:
+            switches.put_back()
     return {"rev": rev}
 
 
@@ -102,6 +112,26 @@ async def status():
 @api.get("/pairs")
 def pair_states():
     return pairs.state()
+
+
+@api.get("/check")
+def check_state():
+    return check.state()
+
+
+@api.post("/check")
+async def check_now():
+    try:
+        await check.check()
+    except RuntimeError as e:
+        raise HTTPException(409, str(e)) from e
+    return await asyncio.to_thread(check.state)
+
+
+@api.put("/check")
+def keep_checking(body: Auto):
+    check.set_auto(body.auto)
+    return check.state()
 
 
 @api.get("/sync")

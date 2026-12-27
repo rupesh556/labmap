@@ -27,11 +27,18 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 
 export interface Status { up: boolean; ms: number | null; checked: number; since: number }
 /** A switch that is read over SNMP: when it last worked, what is wrong, which ports (by ifindex) have a link, and the devices seen on each. */
-export interface Sync { read: number | null; error: string; up: Record<string, boolean>; seen: Record<string, Seen> }
+export interface Sync {
+  /** False once LabMap was told to stop: this is then what it saw last. */
+  following: boolean
+  /** Mbit/s in and out of each port, by ifindex, at the last read. */
+  traffic: Record<string, [number, number]>
+  read: number | null; error: string; up: Record<string, boolean>; seen: Record<string, Seen> }
 export interface Seen { count: number; names: string[]; neighbour: string }
 export interface SyncState { rev: number; switches: Record<string, Sync>; conflicts: string[] }
 /** A failover pair: who works (null when that can't be told), why, who doesn't answer, and who took over when, newest first. */
 export interface PairState { active: string | null; reason: string; down: string[]; answers: boolean | null; history: { device: string; at: number }[] }
+/** The last look at the real network, and what was different from the time before. */
+export interface CheckState { auto: boolean; running: boolean; at: number | null; changes: string[] }
 export interface ScanState { running: boolean; cidr: string; done: number; total: number; found: number; error: string }
 export interface FoundNetwork { cidr: string; router: string }
 export interface Host { id: number; ip: string; mac: string; maker: string; hostname: string; services: Service[]; kind: Kind; hidden: boolean; last_seen: number }
@@ -45,6 +52,9 @@ export const api = {
   putLab: (rev: number, doc: Lab) => call<{ rev: number }>('PUT', '/lab', { rev, doc }),
   status: () => call<Record<string, Status>>('GET', '/status'),
   pairs: () => call<Record<string, PairState>>('GET', '/pairs'),
+  check: () => call<CheckState>('GET', '/check'),
+  checkNow: () => call<CheckState>('POST', '/check'),
+  keepChecking: (auto: boolean) => call<CheckState>('PUT', '/check', { auto }),
   sync: () => call<SyncState>('GET', '/sync'),
   connectSwitch: (id: string, community: string) => call<SyncState>('PUT', `/switches/${id}`, { community }),
   readSwitch: (id: string) => call<SyncState>('POST', `/switches/${id}/read`),

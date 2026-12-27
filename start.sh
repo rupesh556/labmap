@@ -9,7 +9,8 @@ if [ ! -x backend/.venv/bin/uvicorn ]; then
 fi
 # A finished build is enough to run; node_modules is only needed to build it again
 if [ -d frontend/node_modules ] || [ ! -d frontend/dist ]; then
-  (cd frontend && { [ -d node_modules ] || npm ci; } && npm run build)
+  # An update may need more than what was installed before
+  (cd frontend && { [ node_modules/.package-lock.json -nt package-lock.json ] || npm ci; } && npm run build)
 fi
 cd backend
 exec .venv/bin/python -m uvicorn app.main:app --host "${HOST:-127.0.0.1}" --port "${PORT:-8420}"

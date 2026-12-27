@@ -2,10 +2,11 @@ import asyncio
 import copy
 import json
 import sqlite3
+import time
 
 import pytest
 
-from app import cables, db, snmp, switches
+from app import cables, check, db, snmp, switches
 from app.models import Lab
 from test_api import LAB, anon, client, link  # noqa: F401  (fixtures)
 
@@ -83,6 +84,7 @@ def read(table, community="public", **agent):
 @pytest.fixture
 def quick(monkeypatch):
     init = snmp.Reader.__init__
+    monkeypatch.setattr(switches, "MEASURE", 0.05)
     monkeypatch.setattr(snmp.Reader, "__init__", lambda self, *a: init(self, *a, timeout=0.05, tries=4))
 
 
@@ -180,7 +182,11 @@ def test_following_a_switch(client, real_switch):  # noqa: F811
     # Two users are still a conflict
     assert client.put("/api/lab", json=before).status_code == 409
 
-    assert client.delete("/api/switches/a").json()["switches"] == {}
+    # What it said last stays in view, also after a restart
+    left = client.delete("/api/switches/a").json()["switches"]["a"]
+    assert left["following"] is False and left["up"] == state["up"] and left["seen"] == state["seen"]
+    switches.load()
+    assert client.get("/api/sync").json()["switches"]["a"] == left
     assert client.post("/api/switches/a/read").status_code == 404
 
 
@@ -192,8 +198,72 @@ def test_a_failed_read_leaves_the_lab_alone(client, real_switch, monkeypatch):  
         raise snmp.SnmpError("No answer")
     monkeypatch.setattr(switches, "read", silent)
     state = client.post("/api/switches/a/read").json()["switches"]["a"]
-    assert state["error"] == "No answer" and state["read"]
+    assert state["error"] == "No answer" and state["read"] and state["up"]["1"] is True
     assert client.get("/api/lab").json() == before
+
+
+def test_checking_once(client, real_switch, monkeypatch):  # noqa: F811
+    client.put("/api/switches/a", json={"community": "secret-word"})
+    assert client.get("/api/check").json() == {"auto": False, "running": False, "at": None, "changes": []}
+    assert client.post("/api/check").json()["changes"] == []
+
+    # The network changes, and nobody looks
+    real_switch["ports"][0] |= {"untagged": 20, "up": False}
+    before = client.get("/api/lab").json()
+    monkeypatch.setattr(switches.asyncio, "sleep", (sleep := asyncio.sleep) and (lambda s: sleep(min(s, 0.01))))
+    time.sleep(0.2)
+    assert client.get("/api/lab").json() == before
+    done = client.post("/api/check").json()
+    assert done["at"] and done["changes"] == ["a port g1: VLAN 20 (was VLAN 10)", "a port g1: link is down"]
+    assert client.get("/api/check").json() == done and client.post("/api/check").json()["changes"] == []
+
+    # A save that didn't know yet what was read doesn't undo it
+    before["doc"]["devices"][2]["name"] = "renamed"
+    assert client.put("/api/lab", json=before).status_code == 200
+    doc = client.get("/api/lab").json()["doc"]
+    vlan = {n["id"]: n["vlan"] for n in doc["networks"]}
+    assert doc["devices"][2]["name"] == "renamed" and vlan[doc["devices"][0]["ports"][0]["untagged"]] == 20
+
+    # Unless it is told to keep checking
+    real_switch["ports"][0] |= {"untagged": 10}
+    monkeypatch.setattr(switches, "INTERVAL", 0)
+    assert client.put("/api/check", json={"auto": True}).json()["auto"] is True
+    until = time.time() + 5
+    while time.time() < until and vlan.get(client.get("/api/lab").json()["doc"]["devices"][0]["ports"][0]["untagged"]) != 10:
+        time.sleep(0.02)
+    assert vlan[client.get("/api/lab").json()["doc"]["devices"][0]["ports"][0]["untagged"]] == 10
+
+
+def test_what_changed():
+    port = {"id": "1", "name": "1", "ifindex": 1, "untagged": None, "tagged": []}
+    def picture(far, active):
+        return {"doc": {"networks": [], "devices": [{"id": i, "name": i.upper(), "ports": [port]} for i in "abcf"],
+                        "links": [link("x", ("a", "1"), (far, "1"))]}, "up": {}, "active": {"p": active}, "down": {"p": ["f"] if active == "a" else []}}
+    old, new = picture("b", "f"), picture("c", "a")
+    assert check.changes(old, new) == ["A has taken over from F", "F doesn't answer", "New cable: A port 1 to C port 1", "Cable gone: A port 1 to B port 1"]
+    assert check.changes(old, old) == [] and check.changes(picture("b", None), new)[0] == "F doesn't answer"
+
+
+def test_measures_the_data_on_each_port(quick):
+    for oids, start in ((switches.OCTETS, 10**12), (switches.OCTETS_32, 2**32 - 1000)):  # the old counter starts again on the way
+        t = small_switch() | {oids[0] + (1,): start, oids[1] + (1,): 5}
+
+        class Busy(Agent):
+            def datagram_received(self, data, addr):
+                self.rows = [(o, (v + round((time.monotonic() - began) * 1_250_000)) % 2**32 if o == oids[0] + (1,) and oids is switches.OCTETS_32
+                              else v + round((time.monotonic() - began) * 1_250_000) if o == oids[0] + (1,) else v) for o, v in self.table]
+                super().datagram_received(data, addr)
+
+        async def go():
+            transport, agent = await asyncio.get_running_loop().create_datagram_endpoint(lambda: Busy(t), local_addr=("127.0.0.1", 0))
+            agent.table = sorted(t.items())
+            try:
+                return await switches.read("127.0.0.1", "public", transport.get_extra_info("sockname")[1])
+            finally:
+                transport.close()
+        began = time.monotonic()
+        into, out = asyncio.run(go())["ports"][0]["traffic"]
+        assert 7 < into < 13 and out == 0
 
 
 def test_only_private_addresses_are_read(client, real_switch):  # noqa: F811
@@ -205,7 +275,8 @@ def test_only_private_addresses_are_read(client, real_switch):  # noqa: F811
 
 
 def test_switch_routes_need_a_login(anon):  # noqa: F811
-    for method, path in [("GET", "/api/sync"), ("PUT", "/api/switches/a"), ("POST", "/api/switches/a/read"), ("DELETE", "/api/switches/a")]:
+    for method, path in [("GET", "/api/sync"), ("PUT", "/api/switches/a"), ("POST", "/api/switches/a/read"), ("DELETE", "/api/switches/a"),
+                         ("GET", "/api/check"), ("POST", "/api/check"), ("PUT", "/api/check")]:
         assert anon.request(method, path, json={}).status_code == 401
 
 

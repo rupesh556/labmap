@@ -91,6 +91,16 @@ export function addNetwork(lab: Lab, name: string, vlan: number | null): Network
   return n
 }
 
+/** "Access, VLAN 10" or "Trunk, native VLAN 1, tagged 10 20". Empty when nothing is known of the port. */
+export function portVlans(lab: Lab, p: Port): string {
+  const net = (id: string) => lab.networks.find((n) => n.id === id)
+  const long = (id: string) => { const n = net(id); return n?.vlan == null ? n?.name ?? '' : `VLAN ${n.vlan}` }
+  if (p.type === 'wifi' || (!p.untagged && !p.tagged.length)) return ''
+  if (p.mode === 'access') return `Access, ${long(p.untagged!)}`
+  const tagged = p.tagged.map((id) => net(id)).sort((a, b) => (a?.vlan ?? 0) - (b?.vlan ?? 0)).map((n) => n?.vlan ?? n?.name)
+  return ['Trunk', p.untagged && `native ${long(p.untagged)}`, tagged.length && `tagged ${tagged.join(' ')}`].filter(Boolean).join(', ')
+}
+
 export const findPort = (lab: Lab, e: End) =>
   lab.devices.find((d) => d.id === e.device)?.ports.find((p) => p.id === e.port)
 export const sameEnd = (a: End, b: End) => a.device === b.device && a.port === b.port

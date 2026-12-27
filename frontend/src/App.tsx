@@ -1,15 +1,19 @@
 import { ReactFlowProvider } from '@xyflow/react'
-import { ArrowLeftRight, Compass, EthernetPort, LogOut, Map, Moon, Redo2, Search, Server, Sun, Table2, Undo2 } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { ArrowLeftRight, Compass, EthernetPort, LogOut, Map, Moon, Redo2, RefreshCw, Rotate3d, Search, Server, Sun, Table2, Undo2 } from 'lucide-react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, setLoggedOutHandler } from './api'
 import { Diagram, StatusDot } from './Diagram'
 import { Discover } from './Discover'
+import { Gate as GatePage } from './Gate'
 import { KindIcon } from './icons'
 import { Inventory } from './Inventory'
 import { Panel } from './Panel'
 import { PortsView } from './Ports'
 import { Racks } from './Racks'
 import { deleteSelected, useStore, type View } from './store'
+
+// three.js is large: only loaded when somebody opens the 3D view
+const Flow = lazy(() => import('./Flow'))
 
 type Gate = 'loading' | 'setup' | 'login' | 'in' | 'offline'
 
@@ -37,13 +41,13 @@ export function App() {
   if (gate === 'loading') return null
   if (gate === 'offline')
     return (
-      <main className="gate">
+      <GatePage>
         <div className="gate-card">
-          <h1>LabMap can't reach its server</h1>
+          <h2>LabMap can't reach its server</h2>
           <p>Check that the backend is running, then try again.</p>
           <button className="primary" onClick={() => void enter()}>Try again</button>
         </div>
-      </main>
+      </GatePage>
     )
   if (gate !== 'in') return <PasswordForm key={gate} setup={gate === 'setup'} onDone={enter} />
   return <Workspace onLogout={() => setGate('login')} />
@@ -68,9 +72,9 @@ function PasswordForm({ setup, onDone }: { setup: boolean; onDone: () => Promise
   }
 
   return (
-    <main className="gate">
+    <GatePage>
       <form className="gate-card" onSubmit={submit}>
-        <h1>{setup ? 'Set up LabMap' : 'LabMap'}</h1>
+        <h2>{setup ? 'Set up LabMap' : 'LabMap'}</h2>
         <p>{setup ? 'Choose the password you will log in with. There is no reset by email, so keep it safe.' : 'Enter your password to open your lab.'}</p>
         <label className="field">
           <span>Password</span>
@@ -81,12 +85,13 @@ function PasswordForm({ setup, onDone }: { setup: boolean; onDone: () => Promise
         {error && <p className="error" role="alert">{error}</p>}
         <button className="primary" disabled={busy}>{setup ? 'Set password' : 'Log in'}</button>
       </form>
-    </main>
+    </GatePage>
   )
 }
 
 const VIEWS: { id: View; label: string; Icon: typeof Map }[] = [
   { id: 'diagram', label: 'Diagram', Icon: Map },
+  { id: 'flow', label: '3D view', Icon: Rotate3d },
   { id: 'ports', label: 'Ports', Icon: EthernetPort },
   { id: 'racks', label: 'Racks', Icon: Server },
   { id: 'inventory', label: 'Inventory', Icon: Table2 },
@@ -103,9 +108,9 @@ function Workspace({ onLogout }: { onLogout: () => void }) {
     let timer: ReturnType<typeof setTimeout>
     async function poll() {
       try {
-        const [statuses, sync, pairs] = await Promise.all([api.status(), api.sync(), api.pairs()])
+        const [statuses, sync, pairs, check] = await Promise.all([api.status(), api.sync(), api.pairs(), api.check()])
         if (!stopped) {
-          useStore.setState({ statuses })
+          useStore.setState({ statuses, check })
           useStore.getState().applyPairs(pairs)
           await useStore.getState().applySync(sync)
         }
@@ -150,6 +155,7 @@ function Workspace({ onLogout }: { onLogout: () => void }) {
         <div className="spacer" />
         <Find />
         <Takeovers />
+        <NetworkCheck />
         <Tally />
         <SaveIndicator />
         <button className="icon" title="Undo (Ctrl+Z)" aria-label="Undo" disabled={!past.length} onClick={undo}><Undo2 size={17} /></button>
@@ -161,11 +167,12 @@ function Workspace({ onLogout }: { onLogout: () => void }) {
       </header>
       <div className="body">
         {view === 'diagram' && <ReactFlowProvider><Diagram /></ReactFlowProvider>}
+        {view === 'flow' && <Suspense fallback={<main className="page"><p className="hint">Loading the 3D view…</p></main>}><Flow /></Suspense>}
         {view === 'ports' && <PortsView />}
         {view === 'racks' && <Racks />}
         {view === 'inventory' && <Inventory />}
         {view === 'discover' && <Discover />}
-        {(view === 'diagram' || (view === 'ports' ? selected?.type === 'link' : selected)) && <Panel />}
+        {(view === 'diagram' || (view === 'ports' ? selected?.type === 'link' : view !== 'flow' && selected)) && <Panel />}
       </div>
       {toast && <div className="toast" role="status">{toast}</div>}
     </div>
@@ -217,12 +224,59 @@ function Find() {
   )
 }
 
+/** One look at the real switches and firewalls. In between, everything stays as it was seen. */
+function NetworkCheck() {
+  const { check, syncs, lab, save, notify } = useStore()
+  const [open, setOpen] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const running = busy || !!check?.running
+  const followed = Object.entries(syncs).filter(([, s]) => s.following)
+  const failed = followed.filter(([, s]) => s.error)
+  async function run(call: () => ReturnType<typeof api.check>) {
+    setBusy(true)
+    try {
+      const done = await call()
+      useStore.setState({ check: done })
+      const [sync, pairs] = await Promise.all([api.sync(), api.pairs()])
+      useStore.getState().applyPairs(pairs)
+      await useStore.getState().applySync(sync)
+    } catch (e) {
+      notify((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const nothing = !followed.length && !lab.pairs.length
+  return (
+    <div className="check-network" onKeyDown={(e) => { if (e.key === 'Escape') setOpen(false) }}
+      onBlur={(e) => { if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setOpen(false) }}>
+      <button aria-expanded={open} aria-label="Check network" title="Check network" onClick={() => setOpen(!open)}><RefreshCw size={15} className={running ? 'turning' : ''} aria-hidden /> <span>{running ? 'Checking…' : 'Check network'}</span></button>
+      {open && (
+        <div className="check-box" role="dialog" aria-label="Check network">
+          <p>{check?.at ? <>Last check: <b>{new Date(check.at * 1000).toLocaleString()}</b></> : 'Not checked yet.'}</p>
+          {nothing ? <p className="hint">There is nothing to check yet. Open Ports, choose a switch and press Follow real switch.</p>
+            : <button className="primary" disabled={running || save !== 'saved'} onClick={() => void run(api.checkNow)}>{running ? 'Checking, this takes up to a minute…' : 'Check now'}</button>}
+          {check?.at && !running && (
+            <div role="status">
+              <h3>{check.changes.length ? 'What changed since the check before' : 'Nothing has changed since the check before'}</h3>
+              {check.changes.length > 0 && <ul>{check.changes.map((c, i) => <li key={i}>{c}</li>)}</ul>}
+            </div>
+          )}
+          {failed.map(([id, s]) => <p key={id} className="error">{lab.devices.find((d) => d.id === id)?.name}: {s.error}. Shown as it was seen before.</p>)}
+          <label className="check"><input type="checkbox" checked={!!check?.auto} disabled={busy} onChange={(e) => void run(() => api.keepChecking(e.target.checked))} /> Keep checking by itself</label>
+          <p className="hint">{check?.auto ? 'LabMap reads the switches every minute and watches the firewalls all the time.' : 'Off: the picture stays as it was at the last check, and LabMap won’t notice a firewall takeover until you check again.'}</p>
+        </div>
+      )}
+    </div>
+  )
+}
+
 /** Stays in view as long as a standby does the work. */
 function Takeovers() {
   const { lab, pairs, find } = useStore()
   return lab.pairs.filter((p) => pairs[p.id]?.active === p.standby).map((p) => (
     <button key={p.id} className="takeover" title={pairs[p.id].reason} onClick={() => find(p.standby)}>
-      <ArrowLeftRight size={14} aria-hidden /> {lab.devices.find((d) => d.id === p.standby)?.name} has taken over
+      <ArrowLeftRight size={14} aria-hidden /> <span>{lab.devices.find((d) => d.id === p.standby)?.name} has taken over</span>
     </button>
   ))
 }

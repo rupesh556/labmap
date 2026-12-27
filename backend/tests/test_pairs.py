@@ -89,6 +89,12 @@ def test_a_takeover_is_noted_once_and_survives_a_restart(client, monkeypatch):  
     assert [h["device"] for h in rounds(2)["history"]] == ["f1"]  # two lost pings are no failure
     state = rounds(3)
     assert state["active"] == "f2" and [h["device"] for h in state["history"]] == ["f2", "f1"]
+    pairs.load()
+    assert client.get("/api/pairs").json()["p"] == state  # what was seen last is still there after a restart
+    pairs.states.clear()
+    pairs._misses.clear()
+    asyncio.run(pairs.look_once())
+    assert client.get("/api/pairs").json()["p"]["active"] == "f2"  # one check is enough to be sure
     pairs.states.clear()
     pairs._misses.clear()
     assert rounds(1)["active"] is None and [h["device"] for h in rounds(3)["history"]] == ["f2", "f1"]

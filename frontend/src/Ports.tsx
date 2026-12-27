@@ -74,7 +74,7 @@ export function PortsView() {
     )
   const item = (d: Device) => (
     <button key={d.id} className="rail-item" aria-current={device?.id === d.id ? 'page' : undefined} onClick={() => select({ type: 'device', id: d.id })}>
-      <span className="rail-name"><b>{d.name}</b>{syncs[d.id] ? <i className={`dot ${syncs[d.id].error ? 'down' : 'up'}`} title={syncs[d.id].error || 'Follows the real switch'} /> : null}</span>
+      <span className="rail-name"><b>{d.name}</b>{syncs[d.id] ? <i className={`dot ${syncs[d.id].error ? 'down' : 'up'}`} title={syncs[d.id].error || (syncs[d.id].following ? 'Follows the real switch' : 'As it was last read')} /> : null}</span>
       <small>{[d.model || KINDS[d.kind].label, `${wired(d).length} ${wired(d).length === 1 ? 'port' : 'ports'}`].join(' · ')}</small>
       {d.kind === 'switch' && <MiniPorts d={d} lab={lab} />}
     </button>
@@ -198,7 +198,7 @@ function DevicePorts({ d, lab, sync }: { d: Device; lab: Lab; sync?: Sync }) {
       </div>
       {d.ports.length > 0 && <Front d={d} lab={lab} picked={picked} onPick={pick} sync={sync} />}
       {(sync || d.kind === 'switch' || d.kind === 'router') && <SwitchLink d={d} sync={sync} />}
-      {!sync && (
+      {!sync?.following && (
         <details className="more" open={!d.ports.length}>
           <summary>Number of ports</summary>
           <Size d={d} lab={lab} />
@@ -292,7 +292,7 @@ function Front({ d, lab, picked, onPick, sync }: { d: Device; lab: Lab; picked: 
 function Vlans({ d, lab }: { d: Device; lab: Lab }) {
   const { toggleLit } = useStore.getState()
   const lit = useStore((s) => s.lit)
-  const locked = useStore((s) => !!s.syncs[d.id])
+  const locked = useStore((s) => !!s.syncs[d.id]?.following)
   const used = lab.networks.filter((n) => d.ports.some((p) => p.untagged === n.id || p.tagged.includes(n.id)))
   return (
     <section className="vlans">
@@ -498,7 +498,7 @@ function Size({ d, lab }: { d: Device; lab: Lab }) {
 
 /** Reads the real switch over SNMP, so changes made there show up here by themselves. */
 function SwitchLink({ d, sync }: { d: Device; sync?: Sync }) {
-  const { applySync, notify, save } = useStore()
+  const { applySync, notify, save, check } = useStore()
   const [open, setOpen] = useState(false)
   const [community, setCommunity] = useState('')
   const [busy, setBusy] = useState(false)
@@ -516,13 +516,14 @@ function SwitchLink({ d, sync }: { d: Device; sync?: Sync }) {
     }
   }
 
-  if (sync)
+  const last = sync?.read ? `Last read ${new Date(sync.read * 1000).toLocaleString()}` : 'Not read yet'
+  if (sync?.following)
     return (
       <section className={`switch-link ${sync.error ? 'bad' : ''}`}>
         <p role="status">
           <i className={`dot ${sync.error ? 'down' : 'up'}`} />
-          {sync.error ? <span>Can't read the switch: {sync.error}</span> : <span>Follows the real switch. Change VLANs on the switch and they appear here.</span>}
-          <small>{sync.read ? `Last read ${new Date(sync.read * 1000).toLocaleTimeString()}` : 'Not read yet'}</small>
+          {sync.error ? <span>Can't read the switch: {sync.error}</span> : <span>Follows the real switch. {check?.auto ? 'Changes made there appear here by themselves.' : 'Changes made there appear here at the next check.'}</span>}
+          <small>{last}</small>
         </p>
         <button disabled={busy} onClick={() => void run(() => api.readSwitch(d.id))}><RefreshCw size={14} aria-hidden /> Read now</button>
         <button disabled={busy} onClick={() => void run(() => api.disconnectSwitch(d.id))}><Unplug size={14} aria-hidden /> Stop following</button>
@@ -531,7 +532,7 @@ function SwitchLink({ d, sync }: { d: Device; sync?: Sync }) {
   if (!open)
     return (
       <section className="switch-link">
-        <p>Is this a managed switch? LabMap can read its ports and VLANs, and keep them up to date.</p>
+        <p>{sync ? <><span>Not followed any more. Everything stays as it was.</span> <small>{last}</small></> : 'Is this a managed switch? LabMap can read its ports and VLANs, and what is plugged in where.'}</p>
         <button onClick={() => setOpen(true)}><RefreshCw size={14} aria-hidden /> Follow real switch</button>
       </section>
     )
