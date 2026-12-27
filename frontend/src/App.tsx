@@ -1,5 +1,5 @@
 import { ReactFlowProvider } from '@xyflow/react'
-import { Compass, EthernetPort, LogOut, Map, Redo2, Search, Server, Table2, Undo2 } from 'lucide-react'
+import { Compass, EthernetPort, LogOut, Map, Moon, Redo2, Search, Server, Sun, Table2, Undo2 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, setLoggedOutHandler } from './api'
 import { Diagram, StatusDot } from './Diagram'
@@ -94,7 +94,7 @@ const VIEWS: { id: View; label: string; Icon: typeof Map }[] = [
 ]
 
 function Workspace({ onLogout }: { onLogout: () => void }) {
-  const { view, setView, undo, redo, past, future, toast, save, selected, select } = useStore()
+  const { view, setView, undo, redo, past, future, toast, save, selected, select, theme, setTheme } = useStore()
   // On a small screen the details cover the page, so they shouldn't follow you to the next one
   const go = (v: View) => { if (matchMedia('(max-width: 860px)').matches) select(null); setView(v) }
 
@@ -152,6 +152,8 @@ function Workspace({ onLogout }: { onLogout: () => void }) {
         <SaveIndicator />
         <button className="icon" title="Undo (Ctrl+Z)" aria-label="Undo" disabled={!past.length} onClick={undo}><Undo2 size={17} /></button>
         <button className="icon" title="Redo (Ctrl+Shift+Z)" aria-label="Redo" disabled={!future.length} onClick={redo}><Redo2 size={17} /></button>
+        <button className="icon" title={theme === 'dark' ? 'Light theme' : 'Dark theme'} aria-label={theme === 'dark' ? 'Light theme' : 'Dark theme'}
+          onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}</button>
         <button className="icon" title="Log out" aria-label="Log out" disabled={save === 'saving'}
           onClick={async () => { await api.logout().catch(() => {}); onLogout() }}><LogOut size={17} /></button>
       </header>

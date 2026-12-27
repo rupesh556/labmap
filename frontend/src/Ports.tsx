@@ -1,7 +1,7 @@
 import { ArrowUp, ChevronDown, Pencil, Plus, RefreshCw, Unplug, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { api, type Seen, type Sync } from './api'
-import { KindIcon } from './icons'
+import { JackShape, KindIcon } from './icons'
 import {
   addNetwork, cablesLost, findPort, KINDS, linkAt, netLabel, pickPorts, portRanges, setMode, setTagged, setUntagged, setWiredPorts,
   speedLabel, SPEEDS, type Device, type End, type Lab, type Network, type Port, type PortMode, type PortPlan,
@@ -14,12 +14,34 @@ export function portRows(d: Device): { copper: Port[]; sfp: Port[]; two: boolean
   return { copper, sfp: d.ports.filter((p) => p.type === 'sfp'), two: copper.length > 12 }
 }
 
+export const portColor = (lab: Lab, p: Port) => (p.mode === 'trunk' ? 'var(--trunk)' : lab.networks.find((n) => n.id === p.untagged)?.color ?? 'var(--neutral)')
+
+/** The device on the other end of the cable in this port. */
+export function peerOf(lab: Lab, d: Device, p: Port): { device: Device; port: Port } | undefined {
+  const link = linkAt(lab, { device: d.id, port: p.id })
+  const e = link && (link.a.device === d.id ? link.b : link.a)
+  const device = e && lab.devices.find((x) => x.id === e.device)
+  return device && { device, port: findPort(lab, e)! }
+}
+
+/** What stands around a socket: its number, its VLANs and what is plugged in. */
+export function PortText({ port, peer, lab }: { port: Port; peer?: string; lab: Lab }) {
+  const vlans = lab.networks.filter((n) => n.id === port.untagged || port.tagged.includes(n.id))
+  return (
+    <>
+      <span className={`port-name ${port.uplink ? 'uplink' : ''}`}>{port.uplink && '↑'}{port.name}</span>
+      <span className="tags">{vlans.slice(0, 6).map((n) => <i key={n.id} style={{ background: n.color }} />)}</span>
+      <span className="port-peer">{peer}</span>
+    </>
+  )
+}
+
 export function MiniPorts({ d, lab }: { d: Device; lab: Lab }) {
   const { copper, sfp, two } = portRows(d)
   return (
     <span className={`mini ${two ? 'two' : ''}`} aria-hidden>
       {[...copper, ...sfp].map((p) => (
-        <i key={p.id} className={`${p.mode} ${linkAt(lab, { device: d.id, port: p.id }) ? 'used' : ''}`} style={{ '--net': lab.networks.find((n) => n.id === p.untagged)?.color ?? '#566375' } as React.CSSProperties}>
+        <i key={p.id} className={`${p.mode} ${linkAt(lab, { device: d.id, port: p.id }) ? 'used' : ''}`} style={{ '--net': lab.networks.find((n) => n.id === p.untagged)?.color ?? 'var(--neutral)' } as React.CSSProperties}>
           {p.uplink && <ArrowUp size={7} strokeWidth={4} />}
         </i>
       ))}
@@ -227,9 +249,8 @@ function Front({ d, lab, picked, onPick, sync }: { d: Device; lab: Lab; picked: 
   const { copper, sfp, two } = portRows(d)
   const shown = d.ports.find((p) => p.id === at)
   const far = (p: Port) => {
-    const link = linkAt(lab, { device: d.id, port: p.id })
-    const e = link && (link.a.device === d.id ? link.b : link.a)
-    return e && `${lab.devices.find((x) => x.id === e.device)?.name} port ${findPort(lab, e)?.name}`
+    const peer = peerOf(lab, d, p)
+    return peer && `${peer.device.name} port ${peer.port.name}`
   }
   const live = (p: Port) => (p.ifindex === null ? undefined : sync?.up[p.ifindex])
   function words(p: Port): string {
@@ -240,31 +261,26 @@ function Front({ d, lab, picked, onPick, sync }: { d: Device; lab: Lab; picked: 
       live(p) !== undefined && (live(p) ? 'link up' : 'no link'), far(p) ? `connected to ${far(p)}` : 'no cable drawn',
     ].filter(Boolean).join(' · ')
   }
-  const jack = (p: Port) => {
-    const net = lab.networks.find((n) => n.id === p.untagged)
-    const used = !!far(p) || live(p)
-    return (
-      <button key={p.id} className={`front-port ${p.type} ${p.mode} ${used ? 'used' : ''} ${lit && p.untagged !== lit && !p.tagged.includes(lit) ? 'faded' : ''}`}
-        aria-pressed={picked.has(p.id)} aria-label={`Port ${p.name}: ${words(p)}`} style={{ '--net': net?.color ?? '#566375' } as React.CSSProperties}
-        onClick={(e) => onPick(p.id, e.shiftKey)} onMouseEnter={() => setAt(p.id)} onMouseLeave={() => setAt(null)} onFocus={() => setAt(p.id)} onBlur={() => setAt(null)}>
-        {live(p) !== undefined && <i className={`lamp ${live(p) ? 'on' : ''}`} />}
-        <span>{p.name}</span>
-        {p.uplink && <ArrowUp className="up" size={11} strokeWidth={3} aria-hidden />}
-      </button>
-    )
-  }
+  const jack = (p: Port) => (
+    <button key={p.id} className={`port ${far(p) || live(p) ? 'used' : ''} ${lit && p.untagged !== lit && !p.tagged.includes(lit) ? 'faded' : ''}`}
+      aria-pressed={picked.has(p.id)} aria-label={`Port ${p.name}: ${words(p)}`} style={{ '--jack': portColor(lab, p) } as React.CSSProperties}
+      onClick={(e) => onPick(p.id, e.shiftKey)} onMouseEnter={() => setAt(p.id)} onMouseLeave={() => setAt(null)} onFocus={() => setAt(p.id)} onBlur={() => setAt(null)}>
+      <span className="jack"><JackShape type={p.type} />{live(p) !== undefined && <i className={`lamp ${live(p) ? 'on' : ''}`} />}</span>
+      <PortText port={p} peer={peerOf(lab, d, p)?.device.name} lab={lab} />
+    </button>
+  )
   return (
     <section className="front" aria-label={`Front of ${d.name}`}>
       <div className="front-scroll">
-        <div className={`front-ports ${two ? 'two' : ''}`}>{copper.map(jack)}</div>
-        {sfp.length > 0 && <div className={`front-ports sfp ${two && sfp.length > 1 ? 'two' : ''}`}>{sfp.map(jack)}</div>}
+        <div className={two ? 'two-rows' : 'one-row'}>{copper.map(jack)}</div>
+        {sfp.length > 0 && <div className={two && sfp.length > 1 ? 'two-rows' : 'one-row'}>{sfp.map(jack)}</div>}
       </div>
       {shown ? <p className="front-key"><span><b className="port-tag">{shown.name}</b> {words(shown)}</span></p> : (
         <p className="front-key">
           <span><i className="key" /> Free</span>
           <span><i className="key used" /> In use, in its VLAN's colour</span>
           <span><i className="key trunk" /> Trunk</span>
-          <span><ArrowUp className="up" size={12} strokeWidth={3} aria-hidden /> Uplink</span>
+          <span><b className="up">↑</b> Uplink</span>
           {sync && <span><i className="lamp on" /> Link up</span>}
           <span className="front-help">Point at a port for its details. Click to select it, Shift+click for a range.</span>
         </p>

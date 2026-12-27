@@ -24,6 +24,8 @@ interface Store {
   lit: string | null
   /** The device the diagram should move to. A new object each time, so that asking twice works. */
   goal: { id: string } | null
+  theme: 'dark' | 'light'
+  setTheme: (theme: 'dark' | 'light') => void
   toast: string
   load: () => Promise<void>
   /** Takes in what the server read from the switches, and the lab when that changed it. */
@@ -83,7 +85,7 @@ export const useStore = create<Store>((set, get) => {
   }
   return {
     lab: { networks: [], devices: [], links: [], racks: [] },
-    rev: 0, past: [], future: [], save: 'saved', saveError: '', statuses: {}, syncs: {}, conflicts: [], selected: null, view: 'diagram', lit: null, goal: null, toast: '',
+    rev: 0, past: [], future: [], save: 'saved', saveError: '', statuses: {}, syncs: {}, conflicts: [], selected: null, view: 'diagram', lit: null, goal: null, theme: 'dark', toast: '',
     load: async () => {
       const { rev, doc } = await api.getLab()
       clearTimeout(timer)
@@ -114,6 +116,11 @@ export const useStore = create<Store>((set, get) => {
     },
     select: (selected) => set({ selected }),
     setView: (view) => set({ view }),
+    setTheme: (theme) => {
+      document.documentElement.dataset.theme = theme
+      try { localStorage.setItem('labmap-theme', theme) } catch { /* private window: it lasts until the page closes */ }
+      set({ theme })
+    },
     toggleLit: (id) => set({ lit: get().lit === id ? null : id }),
     find: (id) => {
       const { lab, view } = get()

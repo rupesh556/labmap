@@ -4,13 +4,14 @@ A self-hosted map of your homelab: a diagram that knows ports and VLANs, an inve
 
 ## What it does
 
-- **Diagram**: add devices, drag cables from port to port, undo/redo, automatic arranging, PNG export, JSON backup
+- **Diagram**: add devices, drag cables from port to port, ports drawn like the real sockets, undo/redo, automatic arranging, PNG export, JSON backup
 - **Ports and VLANs**: every switch port with its mode (access or trunk), VLAN, tagged VLANs, speed, uplink mark and what is connected to it.
   Change many ports at once ("1-12, 15"), and see per VLAN which ports are in it. Cables take the network's colour, get thicker with speed, and trunks are drawn double
 - **Follows real switches**: reads ports, VLANs and links of managed switches over SNMP, so a change on the switch shows up here by itself
 - **Cables between switches**: drawn automatically, port to port, and moved when the switches report another port
 - **Racks**: which device is in which unit
 - **VMs and containers** inside the device they run on
+- **Light and dark theme**: the sun or moon button at the top
 - **See one thing at a time**: point at a device to see its cables and port numbers, or show only one VLAN. Ctrl+K finds any device
 - **All switches at a glance**: which switch is connected to which, port by port, and which ports each VLAN has on every switch
 - **Inventory**: search, sort, and a list of problems (duplicate IPs, wrong subnet, VLAN or trunk mismatch)

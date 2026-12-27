@@ -6,17 +6,20 @@ import {
 } from '@xyflow/react'
 import { toPng } from 'html-to-image'
 import { Download, FileDown, FileUp, LayoutGrid, X } from 'lucide-react'
-import { memo, useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from 'react'
-import { KindIcon } from './icons'
-import { findPort, KIND_LIST, KINDS, linkAt, linkRefusal, netLabel, networkOf, newDevice, normalize, speedLabel, uid, type Device, type Kind, type Lab, type Port } from './model'
-import { portRows } from './Ports'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from 'react'
+import { JackShape, KindIcon } from './icons'
+import { findPort, KIND_LIST, KINDS, linkRefusal, netLabel, networkOf, newDevice, normalize, speedLabel, uid, type Device, type Kind, type Lab, type Port } from './model'
+import { peerOf, portColor, portRows, PortText } from './Ports'
 import { useStore } from './store'
 
 type DeviceNodeType = Node<{ device: Device }, 'device'>
 type CableType = Edge<{ color: string; width: number; wifi: boolean; trunk: boolean; label: string; lacp: boolean; lane: number; faded: boolean; ends: [string, string] | null }, 'cable'>
 
-const NEUTRAL = '#8b97a8'
-const TRUNK = '#d5dbe4'
+const NEUTRAL = 'var(--neutral)'
+const TRUNK = 'var(--trunk)'
+/** Height of the name tab above a card, as in style.css, and how wide each card's tab is: cables end at the edge that is really there. */
+const TAB = 30
+const tabWidths = new Map<string, number>()
 const PALETTE = KIND_LIST.filter((k) => k !== 'vm' && k !== 'container')
 
 export function StatusDot({ id }: { id: string }) {
@@ -30,18 +33,13 @@ const inNetwork = (p: Port, id: string) => p.untagged === id || p.tagged.include
 
 function Jack({ port, device, lab }: { port: Port; device: Device; lab: Lab }) {
   const lit = useStore((s) => s.lit)
-  const color = port.mode === 'trunk' ? TRUNK : lab.networks.find((n) => n.id === port.untagged)?.color
-  const link = linkAt(lab, { device: device.id, port: port.id })
+  const peer = peerOf(lab, device, port)
   const names = [port.untagged, ...port.tagged].map((id) => lab.networks.find((n) => n.id === id)?.name).filter(Boolean)
-  const title = `${port.name} · ${port.type === 'wifi' ? 'Wi-Fi' : speedLabel(port.speed)} · ${port.mode}${port.uplink ? ' · uplink' : ''}${names.length ? ` · ${names.join(', ')}` : ''}`
+  const title = [port.name, port.type === 'wifi' ? 'Wi-Fi' : speedLabel(port.speed), port.mode, port.uplink && 'uplink', names.join(', '), peer && `connected to ${peer.device.name} port ${peer.port.name}`].filter(Boolean).join(' · ')
   return (
-    <div className={`port ${link ? 'used' : ''} ${lit && !inNetwork(port, lit) ? 'faded' : ''}`} title={title}>
-      <Handle id={port.id} type="source" position={Position.Bottom}
-        className={`jack ${port.type} ${link ? 'used' : ''}`} style={color ? { '--jack': color } as React.CSSProperties : undefined} />
-      <span className="tags">
-        {port.tagged.slice(0, 5).map((t) => <i key={t} style={{ background: lab.networks.find((n) => n.id === t)?.color }} />)}
-      </span>
-      <span className={`port-name ${port.uplink ? 'uplink' : ''}`}>{port.uplink && '↑'}{port.name}</span>
+    <div className={`port ${peer ? 'used' : ''} ${lit && !inNetwork(port, lit) ? 'faded' : ''}`} title={title} style={{ '--jack': portColor(lab, port) } as React.CSSProperties}>
+      <Handle id={port.id} type="source" position={Position.Bottom} className="jack"><JackShape type={port.type} /></Handle>
+      <PortText port={port} peer={peer?.device.name} lab={lab} />
     </div>
   )
 }
@@ -75,6 +73,8 @@ const DeviceNode = memo(function DeviceNode({ id, data }: NodeProps<DeviceNodeTy
   const wifi = device.ports.filter((p) => p.type === 'wifi')
   const jacks = (ports: Port[]) => ports.map((p) => <Jack key={p.id} port={p} device={device} lab={lab} />)
   const measured = useRef(portIds)
+  const tab = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => { tabWidths.set(id, tab.current!.offsetWidth) })
   useEffect(() => {
     // Not on mount: that would make the first fitView see only the first card
     if (measured.current === portIds) return
@@ -83,24 +83,24 @@ const DeviceNode = memo(function DeviceNode({ id, data }: NodeProps<DeviceNodeTy
   }, [id, portIds, refresh])
 
   return (
-    <div className={`device ${selected ? 'on' : ''} ${two ? 'wide' : ''}`} style={{ '--net': net?.color ?? '#3a4453' } as React.CSSProperties}>
-      <div className="device-head">
-        <KindIcon kind={device.kind} size={22} />
-        <div>
-          <b>{device.name}</b>
-          {device.ip && <code>{device.ip}</code>}
-          {device.model && <small>{device.model}</small>}
+    <div className={`device ${selected ? 'on' : ''}`} style={{ '--net': (device.kind !== 'switch' && net?.color) || 'var(--edge)' } as React.CSSProperties}>
+      <div className="device-tab" ref={tab}><b>{device.name}</b><small>{KINDS[device.kind].label}</small><StatusDot id={id} /></div>
+      <div className="device-body">
+        <div className={`device-main ${copper.length > 24 ? 'stacked' : ''}`}>
+          <div className="device-info">
+            <span className="device-art"><KindIcon kind={device.kind} size={24} /></span>
+            {(device.model || device.ip) && <div>{device.model && <b>{device.model}</b>}{device.ip && <code style={{ '--net': net?.color ?? 'var(--neutral)' } as React.CSSProperties}>{device.ip}</code>}</div>}
+          </div>
+          {device.ports.length > 0 && (
+            <div className="ports">
+              {copper.length > 0 && <div className={two ? 'two-rows' : 'one-row'}>{jacks(copper)}</div>}
+              {sfp.length > 0 && <div className={two && sfp.length > 1 ? 'two-rows' : 'one-row'}>{jacks(sfp)}</div>}
+              {wifi.length > 0 && <div className="one-row">{jacks(wifi)}</div>}
+            </div>
+          )}
         </div>
-        <StatusDot id={id} />
+        <Guests of={id} lab={lab} />
       </div>
-      <Guests of={id} lab={lab} />
-      {device.ports.length > 0 && (
-        <div className="ports">
-          {two ? <div className="two-rows">{jacks(copper)}</div> : jacks(copper)}
-          {two && sfp.length > 1 ? <div className="two-rows">{jacks(sfp)}</div> : jacks(sfp)}
-          {jacks(wifi)}
-        </div>
-      )}
     </div>
   )
 })
@@ -111,8 +111,8 @@ function Cable({ id, source, target, sourceX, targetX, data }: EdgeProps<CableTy
   const b = useInternalNode(target)
   const selected = useStore((s) => s.selected?.id === id)
   if (!a || !b || !data) return null
-  const box = (n: typeof a) => ({ top: n.internals.positionAbsolute.y, bottom: n.internals.positionAbsolute.y + (n.measured.height ?? 0) })
-  const [A, B] = [box(a), box(b)]
+  const box = (n: typeof a, x: number) => ({ top: n.internals.positionAbsolute.y + (x > n.internals.positionAbsolute.x + (tabWidths.get(n.id) ?? 0) + 24 ? TAB : 0), bottom: n.internals.positionAbsolute.y + (n.measured.height ?? 0) })
+  const [A, B] = [box(a, sourceX), box(b, targetX)]
   const aAbove = A.bottom + 24 < B.top
   const bAbove = B.bottom + 24 < A.top
   const sourcePosition = bAbove ? Position.Top : Position.Bottom
@@ -138,9 +138,9 @@ function Cable({ id, source, target, sourceX, targetX, data }: EdgeProps<CableTy
           {end(targetX, targetY, targetPosition, data.ends[1])}
         </EdgeLabelRenderer>
       )}
-      {selected && <path d={path} fill="none" stroke="#f2b04b" strokeOpacity={0.35} strokeWidth={width + 8} />}
+      {selected && <path d={path} fill="none" style={{ stroke: 'var(--accent)' }} strokeOpacity={0.35} strokeWidth={width + 8} />}
       <BaseEdge path={path} interactionWidth={18} style={{ stroke: data.color, strokeWidth: width, strokeDasharray: data.wifi ? '2 7' : undefined, strokeLinecap: 'round' }} />
-      {data.trunk && <path d={path} fill="none" stroke="#11151b" strokeWidth={width / 3} pointerEvents="none" />}
+      {data.trunk && <path d={path} fill="none" style={{ stroke: 'var(--bg)' }} strokeWidth={width / 3} pointerEvents="none" />}
       {(data.label || data.lacp) && !data.faded && (
         <EdgeLabelRenderer>
           <span className="cable-label" style={{ transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)` }}>{[data.lacp && 'LACP', data.label].filter(Boolean).join(' · ')}</span>
@@ -208,6 +208,7 @@ export function Diagram() {
   const selectedId = useStore((s) => s.selected?.id)
   const lit = useStore((s) => s.lit)
   const goal = useStore((s) => s.goal)
+  const theme = useStore((s) => s.theme)
   const ready = useNodesInitialized()
   const litNet = lab.networks.find((n) => n.id === lit)
   const edges = useMemo(() => toEdges(lab, hover ?? selectedId, lit), [lab, hover, selectedId, lit])
@@ -216,7 +217,7 @@ export function Diagram() {
     // After the first fitView, which would undo it
     const t = setTimeout(() => {
       const n = flow.getInternalNode(goal.id)
-      if (n) void flow.setCenter(n.position.x + (n.measured.width ?? 0) / 2, n.position.y + (n.measured.height ?? 0) / 2, { zoom: 1, duration: 400 })
+      if (n) void flow.setCenter(n.position.x + (n.measured.width ?? 0) / 2, n.position.y + (n.measured.height ?? 0) / 2, { zoom: Math.min(1, (canvas.current!.clientWidth * 0.94) / (n.measured.width || 1)), duration: 400 })
       useStore.setState({ goal: null })
     }, 80)
     return () => clearTimeout(t)
@@ -276,7 +277,7 @@ export function Diagram() {
     const v = getViewportForBounds(bounds, width, height, 1, 1, 0)
     try {
       const url = await toPng(canvas.current!.querySelector<HTMLElement>('.react-flow__viewport')!, {
-        backgroundColor: '#11151b', width, height, pixelRatio: Math.min(2, 8000 / Math.max(width, height)), skipFonts: true,
+        backgroundColor: getComputedStyle(document.documentElement).getPropertyValue('--bg'), width, height, pixelRatio: Math.min(2, 8000 / Math.max(width, height)), skipFonts: true,
         style: { width: `${width}px`, height: `${height}px`, transform: `translate(${v.x}px, ${v.y}px) scale(1)` },
       })
       download(url, 'labmap.png')
@@ -351,8 +352,8 @@ export function Diagram() {
           onNodeMouseEnter={(_, n) => setHover(n.id)} onNodeMouseLeave={() => setHover(undefined)}
           onEdgeMouseEnter={(_, e) => setHover(e.id)} onEdgeMouseLeave={() => setHover(undefined)}
           onPaneClick={() => { select(null); useStore.setState({ lit: null }) }} deleteKeyCode={null} minZoom={0.15} maxZoom={2.5} fitView fitViewOptions={{ padding: 0.15, maxZoom: 1.1 }}
-          colorMode="dark">
-          <Background gap={24} size={1} color="#2a323d" />
+          colorMode={theme}>
+          <Background gap={24} size={1} color="var(--line)" />
           <Controls showInteractive={false} />
         </ReactFlow>
       </div>
