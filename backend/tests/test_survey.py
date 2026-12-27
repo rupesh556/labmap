@@ -1,5 +1,6 @@
 import asyncio
 import copy
+import threading
 import time
 
 import pytest
@@ -205,6 +206,18 @@ def test_vlans_of_the_firewall_against_the_switches(client, office):  # noqa: F8
     floor["vlans"][50] = "Lab"
     floor["ports"][1] = port(6, [PHONE], 50)
     assert trouble() == [("VLAN 50 (Lab) is on 1 port of Floor 1, but no firewall has an address in it: its devices can’t reach other networks", False)]
+
+
+def test_switches_read_at_the_same_moment_still_get_their_cable(client, office, monkeypatch):  # noqa: F811
+    store, waiting = switches._store, threading.Barrier(3, timeout=10)
+
+    def together(*args):
+        store(*args)
+        waiting.wait()  # nobody's answer is known before all have been stored
+    monkeypatch.setattr(switches, "_store", together)
+    s = run(client)
+    assert [x[2] for x in lines(s["tree"]["roots"])][:4] == ["Internet", "Firewall", "Core", "Floor 1"]
+    assert len(client.get("/api/lab").json()["doc"]["links"]) == 3
 
 
 def test_no_firewall_to_compare_with(client, office):  # noqa: F811

@@ -1,6 +1,7 @@
 """Keeps the ports and VLANs of managed switches in step with the real ones. Reads over SNMP, never writes to a switch."""
 
 import asyncio
+import copy
 import ipaddress
 import logging
 import os
@@ -294,6 +295,19 @@ def _store(device_id: str, snap: dict, since: float = 0) -> None:
     raise RuntimeError("the lab kept changing")
 
 
+def _cable(since: float) -> None:
+    """Draws the cables once everybody has told. Switches that were read at the same moment didn't know of each other yet."""
+    global found
+    for _ in range(5):
+        rev, doc = db.load_lab()
+        doc = Lab.model_validate(doc).model_dump()
+        found = cables.find(_telling(doc, since))
+        new = Lab.model_validate(cables.draw(copy.deepcopy(doc), found)).model_dump()
+        if new == doc or db.save_synced(rev, new):
+            return
+    log.warning("The cables were not drawn: the lab kept changing")
+
+
 def targets(doc: dict) -> dict[str, tuple[str, str]]:
     communities = db.switch_communities()
     return {d["id"]: (d["ip"], communities[d["id"]]) for d in doc["devices"] if d["id"] in communities}
@@ -361,6 +375,8 @@ async def _sync(due: list[tuple], since: float) -> None:
             await sync(device_id, *target, since)
 
     await asyncio.gather(*(one(*d) for d in due))
+    if len(due) > 1:
+        await asyncio.to_thread(_cable, since)
 
 
 async def sync_all() -> None:
