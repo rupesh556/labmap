@@ -2,7 +2,7 @@
 import {
   AdditiveBlending, BoxGeometry, BufferAttribute, BufferGeometry, CircleGeometry, Color, CubicBezierCurve3, CylinderGeometry, DoubleSide, EdgesGeometry, Group,
   IcosahedronGeometry, InstancedMesh, LineBasicMaterial, LineSegments, Matrix4, Mesh, MeshBasicMaterial, PerspectiveCamera, PlaneGeometry, Points, Raycaster,
-  RingGeometry, Scene, ShaderMaterial, SRGBColorSpace, TextureLoader, TubeGeometry, Vector2, Vector3, WebGLRenderer, type Material, type Texture,
+  RingGeometry, Scene, ShaderMaterial, TubeGeometry, Vector2, Vector3, WebGLRenderer, type Material,
 } from 'three'
 import type { Edge, Graph, Hop, Node } from './graph'
 import type { Kind, Port } from './model'
@@ -103,7 +103,6 @@ export function createHologram(host: HTMLElement, g: Graph, on: { pick: (node: s
   }
 
   const hit: Mesh[] = []
-  const maps: Texture[] = []
   const devices = new Map<string, { node: Node; el: HTMLElement; group: Group; top: Vector3; parts: [Material, number, string][]; color: string }>()
   const square = new PlaneGeometry(0.14, 0.14)
   const used = new Set(g.edges.flatMap((e) => [e.a.port?.id, e.b.port?.id]))
@@ -114,7 +113,7 @@ export function createHologram(host: HTMLElement, g: Graph, on: { pick: (node: s
     const tint = n.color ?? KIND_COLORS[n.kind] ?? HOLO
     const done = () => {
       const parts = group.children.map((c) => (c as Mesh).material as MeshBasicMaterial).map((m): [Material, number, string] => [m, m.opacity, `#${m.color.getHexString()}`])
-      devices.set(n.id, { node: n, el: label('holo-tag'), group, parts, color: tint, top: n.land ? new Vector3(g.over ? n.x - n.w * 0.42 : n.x, n.y + 0.2, n.z + n.d / 2 + 0.1) : new Vector3(n.x, n.y + (n.kind === 'ap' ? 0.1 : n.h / 2) + 0.1, n.z) })
+      devices.set(n.id, { node: n, el: label('holo-tag'), group, parts, color: tint, top: n.land ? new Vector3(n.x, n.y + 0.2, n.z + n.d / 2 + 0.1) : new Vector3(n.x, n.y + (n.kind === 'ap' ? 0.1 : n.h / 2) + 0.1, n.z) })
     }
     if (n.land) {
       const slab = new BoxGeometry(n.w, n.h, n.d)
@@ -122,16 +121,6 @@ export function createHologram(host: HTMLElement, g: Graph, on: { pick: (node: s
       base.userData.node = n.id
       hit.push(base)
       group.add(base, new LineSegments(new EdgesGeometry(slab), wire(1, tint)))
-      if (n.plan) {
-        const map = new TextureLoader().load(n.plan)
-        map.colorSpace = SRGBColorSpace
-        map.anisotropy = renderer.capabilities.getMaxAnisotropy()
-        const sheet = new Mesh(new PlaneGeometry(n.w, n.d), new MeshBasicMaterial({ map, color: '#aebfee', opacity: 0.42, transparent: true, depthWrite: false, side: DoubleSide }))
-        sheet.rotation.x = -Math.PI / 2
-        sheet.position.y = n.h / 2 + 0.01
-        group.add(sheet)
-        maps.push(map)
-      }
       done()
       continue
     }
@@ -174,10 +163,9 @@ export function createHologram(host: HTMLElement, g: Graph, on: { pick: (node: s
       if (n.land && !up) return { at: new Vector3(n.x, n.y, n.z), out: 0 }
       return { at: new Vector3(n.x + x, n.y + (gear ? y : up ? n.h / 2 : -n.h / 2), n.z + (gear ? n.d / 2 + 0.02 : 0)), out: gear ? 1.1 : 0 }
     }
-    const [ya, yb] = [g.nodes.get(e.a.node)!.y, g.nodes.get(e.b.node)!.y]
-    const down = ya >= yb, over = g.over && Math.abs(ya - yb) < 0.8
-    const p = point(e.a, over || !down), q = point(e.b, over || down)
-    const dy = q.at.y - p.at.y, side = Math.abs(dy) < 0.8 ? (over ? -1 : 1) : 0
+    const down = g.nodes.get(e.a.node)!.y >= g.nodes.get(e.b.node)!.y
+    const p = point(e.a, !down), q = point(e.b, down)
+    const dy = q.at.y - p.at.y, side = Math.abs(dy) < 0.8 ? 1 : 0
     const curve = new CubicBezierCurve3(p.at, new Vector3(p.at.x, p.at.y + dy * 0.35 - side, p.at.z + p.out), new Vector3(q.at.x, q.at.y - dy * 0.35 - side, q.at.z + q.out), q.at)
     const tube = new Mesh(new TubeGeometry(curve, 36, whole ? (e.guess ? 0.03 : 0.045) : 0.03, 5), glow(0.25))
     const wide = new Mesh(new TubeGeometry(curve, 16, 0.16, 4), new MeshBasicMaterial({ visible: false }))
@@ -374,7 +362,6 @@ export function createHologram(host: HTMLElement, g: Graph, on: { pick: (node: s
       cancelAnimationFrame(frame)
       sizes.disconnect()
       scene.traverse((o) => { const m = o as Mesh; m.geometry?.dispose(); (m.material as Material | undefined)?.dispose() })
-      for (const m of maps) m.dispose()
       renderer.dispose()
       renderer.forceContextLoss()
       canvas.remove()

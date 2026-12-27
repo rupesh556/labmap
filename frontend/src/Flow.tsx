@@ -3,22 +3,20 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { buildGraph, mbit, route, waiting, type Edge } from './graph'
 import { createHologram, type Hologram } from './hologram'
 import { WorldView } from './World'
-import { BuildingView } from './Building'
 import { netLabel, portVlans, type Lab, type Port } from './model'
 import { useStore } from './store'
 
 const HOLO = '#74f1ff'
 
 export default function Flow() {
-  const [show, setShow] = useState<'whole' | 'building' | 'cables'>('whole')
+  const [whole, setWhole] = useState(true)
   const tabs = (
     <div className="holo-tabs" role="group" aria-label="What to show">
-      <button aria-pressed={show === 'whole'} onClick={() => setShow('whole')}>Whole network</button>
-      <button aria-pressed={show === 'building'} onClick={() => setShow('building')}>Building</button>
-      <button aria-pressed={show === 'cables'} onClick={() => setShow('cables')}>Cables and path</button>
+      <button aria-pressed={whole} onClick={() => setWhole(true)}>Whole network</button>
+      <button aria-pressed={!whole} onClick={() => setWhole(false)}>Cables and path</button>
     </div>
   )
-  return show === 'whole' ? <WorldView tabs={tabs} /> : show === 'building' ? <BuildingView tabs={tabs} /> : <Cables tabs={tabs} />
+  return whole ? <WorldView tabs={tabs} /> : <Cables tabs={tabs} />
 }
 
 /** The network as a hologram: which way data goes, and what is plugged into what. */

@@ -104,7 +104,7 @@ function shelves(list: Node[], most: number, gapX: number, gapZ: number): void {
 }
 
 /** The way from a VLAN or a switch out to the internet, or to its firewall when no internet is drawn. Not through what is off or waiting. */
-export function wayOut(world: Pick<World, 'graph'>, start: string, blocked: Set<string>): Hop[] {
+export function wayOut(world: World, start: string, blocked: Set<string>): Hop[] {
   const { nodes, edges } = world.graph
   const paths = new Map<string, Hop[]>([[start, []]])
   const queue = [start]

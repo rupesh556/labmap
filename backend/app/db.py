@@ -16,7 +16,6 @@ CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, expires REAL N
 CREATE TABLE IF NOT EXISTS switches (device_id TEXT PRIMARY KEY, community TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS takeovers (id INTEGER PRIMARY KEY, pair_id TEXT NOT NULL, device_id TEXT NOT NULL, at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS seen (kind TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (kind, id));
-CREATE TABLE IF NOT EXISTS plans (id TEXT PRIMARY KEY, image BLOB NOT NULL, added REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS discovered (
     id INTEGER PRIMARY KEY,
     ip TEXT NOT NULL,
@@ -29,7 +28,7 @@ CREATE TABLE IF NOT EXISTS discovered (
 );
 """
 
-EMPTY_LAB = {"networks": [], "devices": [], "links": [], "racks": [], "pairs": [], "types": [], "floors": []}
+EMPTY_LAB = {"networks": [], "devices": [], "links": [], "racks": [], "pairs": [], "types": []}
 
 
 @contextmanager
@@ -80,20 +79,6 @@ def save_synced(rev: int, doc: dict) -> bool:
     """Saves what a switch changed, if the lab is still at `rev`."""
     with connect() as con:
         return con.execute("UPDATE lab SET rev = rev + 1, doc = ? WHERE rev = ?", (json.dumps(doc), rev)).rowcount > 0
-
-
-def add_plan(id: str, image: bytes) -> None:
-    """Keeps the map of a floor. Maps no floor has used for a week go; until then, undo can bring them back."""
-    used = [f["plan"] for f in load_lab()[1].get("floors", []) if f.get("plan")]
-    with connect() as con:
-        con.execute(f"DELETE FROM plans WHERE added < ? AND id NOT IN ({','.join('?' * len(used))})", (time.time() - 7 * 86400, *used))
-        con.execute("INSERT INTO plans VALUES (?, ?, ?)", (id, image, time.time()))
-
-
-def plan(id: str) -> bytes | None:
-    with connect() as con:
-        row = con.execute("SELECT image FROM plans WHERE id = ?", (id,)).fetchone()
-    return row["image"] if row else None
 
 
 def setting(key: str) -> str | None:

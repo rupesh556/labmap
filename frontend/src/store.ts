@@ -88,7 +88,7 @@ export const useStore = create<Store>((set, get) => {
     saveSoon()
   }
   return {
-    lab: { networks: [], devices: [], links: [], racks: [], pairs: [], types: [], floors: [] },
+    lab: { networks: [], devices: [], links: [], racks: [], pairs: [], types: [] },
     rev: 0, past: [], future: [], save: 'saved', saveError: '', statuses: {}, pairs: {}, check: null, syncs: {}, conflicts: [], selected: null, view: 'overview', lit: null, theme: 'dark', toast: '',
     load: async () => {
       const { rev, doc } = await api.getLab()

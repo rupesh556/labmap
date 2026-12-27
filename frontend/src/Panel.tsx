@@ -2,7 +2,7 @@ import { ArrowUp, ChevronDown, ExternalLink, Plus, Trash2, X } from 'lucide-reac
 import { useEffect, useState, type ReactNode } from 'react'
 import { KindIcon } from './icons'
 import {
-  descendants, findPort, freeUnit, isIp, isMac, isPlaceable, isUrl, linkAt, linkRefusal, netLabel, newDevice, newPort, pairOf, parallelCables, placeOn, rackRefusal,
+  descendants, findPort, freeUnit, isIp, isMac, isUrl, linkAt, linkRefusal, netLabel, newDevice, newPort, pairOf, parallelCables, rackRefusal,
   removePort, setMode, setParent, setTagged, setUntagged, speedLabel, SPEEDS, uid, type CheckMethod, type Device, type End, type Kind, type Lab, type Link, type Pair, type Port, type PortMode, type PortType,
 } from './model'
 import { deleteSelected, isSynced, useStore } from './store'
@@ -91,13 +91,6 @@ function DevicePanel({ d, lab }: { d: Device; lab: Lab }) {
         <option value="">Its own hardware</option>
         {lab.devices.filter((x) => !inside.has(x.id) && x.kind !== 'internet').map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
       </Select>
-
-      {lab.floors.length > 0 && isPlaceable(d) && (
-        <Select label="Floor" value={d.floor ?? ''} onChange={(v) => change((l) => placeOn(l, d.id, v || null))}>
-          <option value="">Not placed</option>
-          {[...lab.floors].reverse().map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
-        </Select>
-      )}
 
       <section>
         <h3>Status check</h3>

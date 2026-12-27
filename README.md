@@ -13,7 +13,6 @@ A self-hosted map of your homelab: your infrastructure in layers and in 3D, port
 - **Ports and VLANs**: every switch port with its mode (access or trunk), VLAN, tagged VLANs, speed, uplink mark and what is connected to it.
   Change many ports at once ("1-12, 15"), and see per VLAN which ports are in it. The sockets are drawn like the real ones, in the colour of their VLAN
 - **3D view, whole network**: the same infrastructure as a colourful landscape, with simulated data on its way to the internet, and the VLANs when asked for
-- **3D view, building**: your floors one above the other. Add a picture of each floor's map, and put every switch, firewall and access point where it really stands
 - **3D view, cables and path**: which way data goes from one device to another, port by port, and between VLANs through the working firewall. Shows what is plugged into
   every switch (also what you never drew), trunk or access with the VLAN IDs, and how much data each cable carries each way
 - **Reads real switches**: ports, VLANs, links and traffic of managed switches over SNMP
@@ -115,7 +114,7 @@ For live reload, run the backend as above and `npm run dev` in `frontend/`.
 | `frontend/src/Overview.tsx`, `Infra.tsx` | The overview, and the network in layers |
 | `frontend/src/plan.ts`, `Structure.tsx` | How the network is built, as the user tells it |
 | `frontend/src/lanes.ts`, `Vlans.tsx` | What each VLAN is for, where it comes from and its port |
-| `frontend/src/Ports.tsx`, `Racks.tsx`, `Panel.tsx`, `Inventory.tsx`, `Discover.tsx`, `Building.tsx` | The views |
+| `frontend/src/Ports.tsx`, `Racks.tsx`, `Panel.tsx`, `Inventory.tsx`, `Discover.tsx` | The views |
 
 ## Settings
 

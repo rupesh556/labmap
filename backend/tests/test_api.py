@@ -304,28 +304,13 @@ def test_old_database_gets_the_new_column(tmp_path, monkeypatch):
     assert db.list_discovered()[0]["maker"] == ""
 
 
-def test_floors_and_their_maps(client):
-    jpeg = b"\xff\xd8\xff" + b"map"
-    plan = client.post("/api/plans", content=jpeg).json()["id"]
-    assert client.get(f"/api/plans/{plan}").content == jpeg
-    assert client.get("/api/plans/nothing").status_code == 404
-    assert client.post("/api/plans", content=b"<svg onload=alert(1)>").status_code == 400
-    assert client.post("/api/plans", content=jpeg + bytes(5_000_000)).status_code == 413
-    old = client.post("/api/plans", content=jpeg).json()["id"]
-
-    lab = copy.deepcopy(LAB) | {"floors": [{"id": "f0", "name": "Ground floor", "plan": plan, "ratio": 1.5}]}
+def test_a_lab_that_still_has_floors(client):
+    lab = copy.deepcopy(LAB) | {"floors": [{"id": "f0", "name": "Ground floor", "plan": None, "ratio": 1.5}]}
     lab["devices"][0] |= {"floor": "f0", "fx": 0.2, "fy": 0.9}
     rev = client.get("/api/lab").json()["rev"]
     assert client.put("/api/lab", json={"rev": rev, "doc": lab}).status_code == 200
-    assert client.get("/api/lab").json()["doc"]["devices"][0]["fy"] == 0.9
-    with db.connect() as con:
-        con.execute("UPDATE plans SET added = 0")
-    client.post("/api/plans", content=jpeg)
-    # A map that is in use stays, however old it is
-    assert [client.get(f"/api/plans/{i}").status_code for i in (plan, old)] == [200, 404]
-
-    lab["devices"][0]["floor"] = "roof"
-    assert client.put("/api/lab", json={"rev": rev + 1, "doc": lab}).status_code == 422
-    client.post("/api/logout")
-    client.cookies.clear()
-    assert client.get(f"/api/plans/{plan}").status_code == client.post("/api/plans", content=jpeg).status_code == 401
+    doc = client.get("/api/lab").json()["doc"]
+    assert "floors" not in doc and "floor" not in doc["devices"][0] and len(doc["devices"]) == 3
+    # The browser leaves out the floors, but not what each device had
+    del lab["floors"]
+    assert client.put("/api/lab", json={"rev": rev + 1, "doc": lab}).status_code == 200

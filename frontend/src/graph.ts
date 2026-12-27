@@ -9,8 +9,6 @@ export interface Node { id: string; name: string; kind: Kind; device?: Device; p
   color?: string; lights?: (string | null)[]
   /** A LAN with its devices on it, or the ground that switches stand on. */
   land?: boolean
-  /** The address of a picture that lies on it. */
-  plan?: string
   /** Its name is only shown when it is chosen. */
   quiet?: boolean }
 export interface FlowEnd { node: string; port: Port | null }
@@ -19,9 +17,7 @@ export interface Edge { id: string; a: FlowEnd; b: FlowEnd; there: number | null
   /** Connected somehow, but no cable is known. */
   guess?: boolean }
 export interface Hop { edge: Edge; reverse: boolean }
-export interface Graph { nodes: Map<string, Node>; edges: Edge[]; loose: number
-  /** Cables between things side by side go over them, not under. */
-  over?: boolean }
+export interface Graph { nodes: Map<string, Node>; edges: Edge[]; loose: number }
 
 const NETWORK_GEAR: Kind[] = ['internet', 'router', 'switch', 'ap']
 const STEP = 2.7
