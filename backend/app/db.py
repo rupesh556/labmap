@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS lab (id INTEGER PRIMARY KEY CHECK (id = 1), rev INTEG
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, expires REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS switches (device_id TEXT PRIMARY KEY, community TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS takeovers (id INTEGER PRIMARY KEY, pair_id TEXT NOT NULL, device_id TEXT NOT NULL, at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS discovered (
     id INTEGER PRIMARY KEY,
     ip TEXT NOT NULL,
@@ -26,7 +27,7 @@ CREATE TABLE IF NOT EXISTS discovered (
 );
 """
 
-EMPTY_LAB = {"networks": [], "devices": [], "links": [], "racks": []}
+EMPTY_LAB = {"networks": [], "devices": [], "links": [], "racks": [], "pairs": []}
 
 
 @contextmanager
@@ -88,6 +89,29 @@ def set_switch(device_id: str, community: str | None) -> None:
             con.execute("DELETE FROM switches WHERE device_id = ?", (device_id,))
         else:
             con.execute("INSERT OR REPLACE INTO switches VALUES (?, ?)", (device_id, community))
+
+
+def add_takeover(pair_id: str, device_id: str) -> bool:
+    """Notes who works in a failover pair, and tells whether that is somebody else than before. Keeps the last 50 of each pair."""
+    with connect() as con:
+        last = con.execute("SELECT device_id FROM takeovers WHERE pair_id = ? ORDER BY id DESC LIMIT 1", (pair_id,)).fetchone()
+        if last and last["device_id"] == device_id:
+            return False
+        con.execute("INSERT INTO takeovers (pair_id, device_id, at) VALUES (?, ?, ?)", (pair_id, device_id, time.time()))
+        con.execute(
+            "DELETE FROM takeovers WHERE pair_id = ? AND id NOT IN (SELECT id FROM takeovers WHERE pair_id = ? ORDER BY id DESC LIMIT 50)",
+            (pair_id, pair_id),
+        )
+    return True
+
+
+def takeovers() -> dict[str, list[dict]]:
+    """Per pair, newest first."""
+    found: dict[str, list[dict]] = {}
+    with connect() as con:
+        for r in con.execute("SELECT * FROM takeovers ORDER BY id DESC"):
+            found.setdefault(r["pair_id"], []).append({"device": r["device_id"], "at": r["at"]})
+    return found
 
 
 def upsert_discovered(host: dict) -> None:

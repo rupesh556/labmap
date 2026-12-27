@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { api, ApiError, type Status, type Sync, type SyncState } from './api'
+import { api, ApiError, type PairState, type Status, type Sync, type SyncState } from './api'
 import { normalize, removeDevice, type Lab, type Port } from './model'
 
 export type Selection = { type: 'device' | 'link'; id: string } | null
@@ -14,6 +14,8 @@ interface Store {
   save: SaveState
   saveError: string
   statuses: Record<string, Status>
+  /** Failover pairs, by id. */
+  pairs: Record<string, PairState>
   /** Devices that follow a real switch. */
   syncs: Record<string, Sync>
   /** Cables the switches report where the user has drawn another one. */
@@ -30,6 +32,8 @@ interface Store {
   load: () => Promise<void>
   /** Takes in what the server read from the switches, and the lab when that changed it. */
   applySync: (s: SyncState) => Promise<void>
+  /** Takes in who works in each failover pair, and says so when that changed. */
+  applyPairs: (pairs: Record<string, PairState>) => void
   /** Every change goes through here: one call is one undo step. */
   change: (edit: (lab: Lab) => void) => void
   undo: () => void
@@ -84,12 +88,22 @@ export const useStore = create<Store>((set, get) => {
     saveSoon()
   }
   return {
-    lab: { networks: [], devices: [], links: [], racks: [] },
-    rev: 0, past: [], future: [], save: 'saved', saveError: '', statuses: {}, syncs: {}, conflicts: [], selected: null, view: 'diagram', lit: null, goal: null, theme: 'dark', toast: '',
+    lab: { networks: [], devices: [], links: [], racks: [], pairs: [] },
+    rev: 0, past: [], future: [], save: 'saved', saveError: '', statuses: {}, pairs: {}, syncs: {}, conflicts: [], selected: null, view: 'diagram', lit: null, goal: null, theme: 'dark', toast: '',
     load: async () => {
       const { rev, doc } = await api.getLab()
       clearTimeout(timer)
       set({ rev, lab: normalize(doc), past: [], future: [], save: 'saved', saveError: '', selected: null })
+    },
+    applyPairs: (pairs) => {
+      const { pairs: old, lab, notify } = get()
+      set({ pairs })
+      const name = (id: string) => lab.devices.find((d) => d.id === id)?.name
+      for (const [id, { active }] of Object.entries(pairs)) {
+        // An unclear moment in between hides nothing: the history has who worked before
+        const before = old[id]?.history[0]?.device
+        if (active && before && before !== active && name(active)) notify(`${name(active)} has taken over from ${name(before) ?? 'the other one'}`)
+      }
     },
     applySync: async ({ rev, switches, conflicts }) => {
       set({ syncs: switches, conflicts })

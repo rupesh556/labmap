@@ -128,6 +128,14 @@ class Rack(Strict):
     units: Annotated[int, Field(ge=1, le=60)] = 12
 
 
+class Pair(Strict):
+    """Two devices of which one works and the other takes over when it fails, such as firewalls in high availability."""
+    id: Id
+    primary: Id  # the one that normally works
+    standby: Id
+    ip: Annotated[str, AfterValidator(_ip)] = ""  # the address they share, which moves to whichever works
+
+
 def _unique(ids: list[str], what: str) -> None:
     if len(ids) != len(set(ids)):
         raise ValueError(f"duplicate {what} id")
@@ -138,6 +146,7 @@ class Lab(Strict):
     devices: Annotated[list[Device], Field(max_length=2000)] = []
     links: Annotated[list[Link], Field(max_length=5000)] = []
     racks: Annotated[list[Rack], Field(max_length=100)] = []
+    pairs: Annotated[list[Pair], Field(max_length=100)] = []
 
     @model_validator(mode="after")
     def references_hold(self):
@@ -145,6 +154,7 @@ class Lab(Strict):
         _unique([d.id for d in self.devices], "device")
         _unique([k.id for k in self.links], "link")
         _unique([r.id for r in self.racks], "rack")
+        _unique([p.id for p in self.pairs], "pair")
         networks = {n.id for n in self.networks}
         devices = {d.id: d for d in self.devices}
         ports = {}
@@ -162,6 +172,12 @@ class Lab(Strict):
                     raise ValueError(f"{d.name} runs on itself")
                 seen.add(up)
                 up = devices[up].parent
+
+        paired = [i for p in self.pairs for i in (p.primary, p.standby)]
+        if not devices.keys() >= set(paired):
+            raise ValueError("a failover pair has a device that does not exist")
+        if len(paired) != len(set(paired)):
+            raise ValueError("a device can only be in one failover pair, once")
 
         racks = {r.id: r for r in self.racks}
         slots = set()

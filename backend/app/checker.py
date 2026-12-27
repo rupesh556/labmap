@@ -13,7 +13,7 @@ log = logging.getLogger("uvicorn.error")
 statuses: dict[str, dict] = {}
 
 
-async def _check(target: tuple) -> float | None:
+async def check(target: tuple) -> float | None:
     ip, method, port = target
     if method == "ping":
         return await probe.ping(ip, 2)
@@ -46,7 +46,7 @@ async def check_due(now: float) -> None:
 
     async def one(device_id: str, target: tuple) -> None:
         async with limit:
-            ms = await _check(target)
+            ms = await check(target)
         old = statuses.get(device_id)
         up = ms is not None
         same = old and old["target"] == target and old["up"] == up

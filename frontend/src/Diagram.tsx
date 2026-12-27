@@ -8,7 +8,7 @@ import { toPng } from 'html-to-image'
 import { Download, FileDown, FileUp, LayoutGrid, X } from 'lucide-react'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from 'react'
 import { JackShape, KindIcon } from './icons'
-import { findPort, KIND_LIST, KINDS, linkRefusal, netLabel, networkOf, newDevice, normalize, speedLabel, uid, type Device, type Kind, type Lab, type Port } from './model'
+import { findPort, KIND_LIST, KINDS, linkRefusal, netLabel, networkOf, newDevice, normalize, pairOf, speedLabel, uid, type Device, type Kind, type Lab, type Port } from './model'
 import { peerOf, portColor, portRows, PortText } from './Ports'
 import { useStore } from './store'
 
@@ -27,6 +27,15 @@ export function StatusDot({ id }: { id: string }) {
   if (!s) return null
   const text = s.up ? `Online, ${s.ms} ms` : 'Offline'
   return <i className={`dot ${s.up ? 'up' : 'down'}`} title={text} role="img" aria-label={text} />
+}
+
+/** Whether this device of a failover pair works or waits. */
+export function Role({ id }: { id: string }) {
+  const pair = useStore((s) => pairOf(s.lab, id))
+  const state = useStore((s) => (pair ? s.pairs[pair.id] : undefined))
+  if (!pair || !state?.active) return null
+  const active = state.active === id
+  return <em className={`role ${active ? 'active' : ''} ${active && id === pair.standby ? 'takeover' : ''}`} title={state.reason}>{active ? 'Active' : 'Standby'}</em>
 }
 
 const inNetwork = (p: Port, id: string) => p.untagged === id || p.tagged.includes(id)
@@ -84,7 +93,7 @@ const DeviceNode = memo(function DeviceNode({ id, data }: NodeProps<DeviceNodeTy
 
   return (
     <div className={`device ${selected ? 'on' : ''}`} style={{ '--net': (device.kind !== 'switch' && net?.color) || 'var(--edge)' } as React.CSSProperties}>
-      <div className="device-tab" ref={tab}><b>{device.name}</b><small>{KINDS[device.kind].label}</small><StatusDot id={id} /></div>
+      <div className="device-tab" ref={tab}><b>{device.name}</b><small>{KINDS[device.kind].label}</small><Role id={id} /><StatusDot id={id} /></div>
       <div className="device-body">
         <div className={`device-main ${copper.length > 24 ? 'stacked' : ''}`}>
           <div className="device-info">

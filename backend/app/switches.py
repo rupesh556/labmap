@@ -217,7 +217,7 @@ def targets(doc: dict) -> dict[str, tuple[str, str]]:
 
 async def sync(device_id: str, ip: str, community: str) -> None:
     old = results.get(device_id, {})
-    result = {"target": (ip, community), "checked": time.time(), "error": "", "read": old.get("read"), "up": {}, "seen": {}, "snap": None}
+    result = {"target": (ip, community), "checked": time.time(), "began": time.time(), "error": "", "read": old.get("read"), "up": {}, "seen": {}, "snap": None}
     try:
         if not ip or not ipaddress.IPv4Address(ip).is_private:
             raise snmp.SnmpError("Give the switch its private IP address first")

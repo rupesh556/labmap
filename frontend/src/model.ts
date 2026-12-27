@@ -24,7 +24,9 @@ export interface End { device: string; port: string }
 export interface Link { id: string; a: End; b: End; label: string; lacp: boolean
   /** Drawn from what the switches report. */
   auto: boolean }
-export interface Lab { networks: Network[]; devices: Device[]; links: Link[]; racks: Rack[] }
+/** Two devices of which the standby takes over when the primary fails. They share the address `ip`. */
+export interface Pair { id: string; primary: string; standby: string; ip: string }
+export interface Lab { networks: Network[]; devices: Device[]; links: Link[]; racks: Rack[]; pairs: Pair[] }
 
 export const KINDS: Record<Kind, { label: string; ports: string[]; wifi?: boolean }> = {
   internet: { label: 'Internet', ports: ['wan'] },
@@ -71,6 +73,7 @@ export function normalize(doc: Lab): Lab {
   return {
     networks: doc.networks,
     racks: doc.racks ?? [],
+    pairs: doc.pairs ?? [],
     devices: doc.devices.map((d) => ({
       ...d, rack: d.rack ?? null, u: d.u ?? 1, height: d.height ?? 1,
       ports: d.ports.map((p) => ({ ...p, uplink: p.uplink ?? false, ifindex: p.ifindex ?? null, mode: p.mode ?? (p.tagged.length ? 'trunk' : 'access') })),
@@ -117,7 +120,10 @@ export function removeDevice(lab: Lab, id: string): void {
   const gone = new Set([id, ...descendants(lab, id).map((d) => d.id)])
   lab.devices = lab.devices.filter((d) => !gone.has(d.id))
   lab.links = lab.links.filter((l) => !gone.has(l.a.device) && !gone.has(l.b.device))
+  lab.pairs = lab.pairs.filter((p) => !gone.has(p.primary) && !gone.has(p.standby))
 }
+
+export const pairOf = (lab: Lab, id: string) => lab.pairs.find((p) => p.primary === id || p.standby === id)
 
 export function removePort(lab: Lab, e: End): void {
   const d = lab.devices.find((x) => x.id === e.device)

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { webcrypto } from 'node:crypto'
 import { test } from 'node:test'
 import {
-  cablesLost, freeUnit, inSubnet, isIp, isSubnet, linkRefusal, newDevice, normalize, parallelCables, pickPorts, portRanges, problems, rackRefusal,
+  cablesLost, freeUnit, inSubnet, isIp, isSubnet, linkRefusal, newDevice, normalize, pairOf, parallelCables, pickPorts, portRanges, problems, rackRefusal,
   removeDevice, removeNetwork, removeRack, setMode, setParent, setTagged, setUntagged, setWiredPorts, uid, type Lab,
 } from './model'
 
@@ -17,6 +17,7 @@ function lab(): Lab {
     devices: [newDevice('switch', { id: 'sw', name: 'sw' }), newDevice('server', { id: 'srv', name: 'srv' }), newDevice('phone', { id: 'ph', name: 'ph' })],
     links: [],
     racks: [],
+    pairs: [],
   }
 }
 const end = (l: Lab, device: string, i = 0) => ({ device, port: l.devices.find((d) => d.id === device)!.ports[i].id })
@@ -46,6 +47,14 @@ test('removing a host removes what runs on it and its cables', () => {
   removeDevice(l, 'srv')
   assert.deepEqual(l.devices.map((d) => d.id), ['sw', 'ph'])
   assert.equal(l.links.length, 0)
+})
+
+test('deleting a device ends its failover pair', () => {
+  const l = lab()
+  l.pairs.push({ id: 'p', primary: 'sw', standby: 'srv', ip: '' })
+  assert.equal(pairOf(l, 'srv')?.id, 'p')
+  removeDevice(l, 'srv')
+  assert.equal(pairOf(l, 'sw'), undefined)
 })
 
 test('moving a device into a host drops its cables', () => {

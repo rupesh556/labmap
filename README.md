@@ -16,6 +16,7 @@ A self-hosted map of your homelab: a diagram that knows ports and VLANs, an inve
 - **All switches at a glance**: which switch is connected to which, port by port, and which ports each VLAN has on every switch
 - **Inventory**: search, sort, and a list of problems (duplicate IPs, wrong subnet, VLAN or trunk mismatch)
 - **Discover**: scans private ranges with ping, TCP and ARP, without root or nmap. Finds the networks of routers further up too
+- **Failover pairs**: for two firewalls of which one takes over, shows which one is working now, says when the other takes over, and keeps the history
 - **Status**: ping, TCP, HTTP or HTTPS check per device
 - **Login**: one password, chosen on the first visit
 
@@ -49,6 +50,17 @@ of a LAG can't be told apart. A cable you drew yourself is never replaced; Ports
 It uses the standard tables (IF-MIB, Q-BRIDGE-MIB, BRIDGE-MIB, IEEE8023-LAG-MIB, LLDP-MIB) and is tested against simulated switches.
 SNMP v2c isn't encrypted, and the community is stored readable in LabMap's database, so don't reuse a password for it.
 
+## Two firewalls, one standing by
+
+Select one of the firewalls in the diagram and choose the other one under **Failover**. LabMap then looks every 5 seconds which one is working.
+It needs no login to the firewalls and works with any make, because it looks from outside:
+
+1. **Give each firewall an IP address of its own**, different from the one they share. If one stops answering three times in a row, the other one is working.
+2. **To tell them apart while both are on**, also enter the shared IP address, follow the switch they are plugged into, and draw both cables.
+   LabMap sees at which port the shared address is. LabMap must run in the same network as that address for this.
+
+A device that is cut off from LabMap looks the same as one that is off.
+
 ## Develop
 
 ```bash
@@ -63,6 +75,7 @@ For live reload, run the backend as above and `npm run dev` in `frontend/`.
 | `backend/app/models.py` | The lab document and its rules |
 | `backend/app/db.py` | SQLite; the lab is one JSON document with a revision number |
 | `backend/app/scanner.py`, `checker.py`, `probe.py` | Scan, status checks, and the probes both use |
+| `backend/app/pairs.py` | Which device of a failover pair is working |
 | `backend/app/snmp.py`, `switches.py`, `cables.py` | SNMP reader, following switches, and finding the cables between them |
 | `frontend/src/model.ts` | The same rules in the browser, and the problem finder |
 | `frontend/src/store.ts` | State, undo/redo, autosave |

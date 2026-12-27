@@ -2,8 +2,8 @@ import { ChevronDown, ExternalLink, Eye, Plus, Trash2, X } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { KindIcon } from './icons'
 import {
-  addNetwork, descendants, findPort, freeUnit, isIp, isMac, isSubnet, isUrl, KIND_LIST, KINDS, linkAt, netLabel, newDevice, newPort, parallelCables, rackRefusal, removeNetwork,
-  removePort, setMode, setParent, setTagged, setUntagged, speedLabel, SPEEDS, type CheckMethod, type Device, type Kind, type Lab, type Link, type Network, type Port, type PortMode, type PortType,
+  addNetwork, descendants, findPort, freeUnit, isIp, isMac, isSubnet, isUrl, KIND_LIST, KINDS, linkAt, netLabel, newDevice, newPort, pairOf, parallelCables, rackRefusal, removeNetwork,
+  removePort, setMode, setParent, setTagged, setUntagged, speedLabel, SPEEDS, uid, type CheckMethod, type Device, type Kind, type Lab, type Link, type Network, type Pair, type Port, type PortMode, type PortType,
 } from './model'
 import { deleteSelected, isSynced, useStore } from './store'
 
@@ -101,6 +101,7 @@ function DevicePanel({ d, lab }: { d: Device; lab: Lab }) {
         {method !== 'none' && (d.ip ? <CheckResult id={d.id} /> : <p className="hint">Enter an IP address to start checking.</p>)}
       </section>
 
+      {(d.kind === 'router' || pairOf(lab, d.id)) && <Failover d={d} lab={lab} />}
       {!d.parent && <Ports d={d} lab={lab} />}
       {!d.parent && lab.racks.length > 0 && <RackPlace d={d} lab={lab} />}
 
@@ -126,6 +127,57 @@ function DevicePanel({ d, lab }: { d: Device; lab: Lab }) {
       </section>
       <button className="danger" onClick={deleteSelected}><Trash2 size={15} aria-hidden /> Delete device{guests.length ? ` and ${inside.size - 1} inside it` : ''}</button>
     </>
+  )
+}
+
+function Failover({ d, lab }: { d: Device; lab: Lab }) {
+  const { change, select } = useStore.getState()
+  const pair = pairOf(lab, d.id)
+  const state = useStore((s) => (pair ? s.pairs[pair.id] : undefined))
+  const name = (id: string) => lab.devices.find((x) => x.id === id)?.name ?? 'A deleted device'
+  if (!pair) {
+    const free = lab.devices.filter((x) => x.id !== d.id && x.kind === 'router' && !pairOf(lab, x.id))
+    return (
+      <section>
+        <h3>Failover</h3>
+        {free.length ? (
+          <Select label="Who takes over if this one fails" value="" onChange={(v) => { if (v) change((l) => { l.pairs.push({ id: uid(), primary: d.id, standby: v, ip: '' }) }) }}>
+            <option value="">Nobody</option>
+            {free.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+          </Select>
+        ) : <p className="hint">If a second firewall takes over when this one fails, add it to the diagram first.</p>}
+      </section>
+    )
+  }
+  const other = pair.primary === d.id ? pair.standby : pair.primary
+  const edit = (f: (p: Pair) => void) => change((l) => f(l.pairs.find((p) => p.id === pair.id)!))
+  const past = (state?.history ?? []).slice(0, 5)
+  return (
+    <section>
+      <h3>Failover</h3>
+      <p>Paired with <button className="text link" onClick={() => select({ type: 'device', id: other })}>{name(other)}</button></p>
+      {state && (
+        <div className={`pair-state ${state.active === pair.standby || !state.active ? 'odd' : ''}`}>
+          <b>{state.active ? `${name(state.active)} is working now` : "Can't tell which one is working"}</b>
+          <small>{state.reason}.</small>
+          {state.down.map((id) => id !== state.active && <small key={id}>{name(id)} is off or unreachable{state.active ? ', so there is no backup right now' : ''}.</small>)}
+          {state.answers === false && <small>The shared IP address doesn't answer a ping.</small>}
+        </div>
+      )}
+      <Select label="Normally working" value={pair.primary} onChange={(v) => edit((p) => { if (v !== p.primary) [p.primary, p.standby] = [p.standby, p.primary] })}>
+        {[pair.primary, pair.standby].map((id) => <option key={id} value={id}>{name(id)}</option>)}
+      </Select>
+      <Field label="Shared IP address (the gateway your devices use)" mono value={pair.ip} placeholder="192.168.1.1" check={optional(isIp, 'Enter an IPv4 address such as 192.168.1.1')} onCommit={(v) => edit((p) => { p.ip = v })} />
+      {past.length > 0 && (
+        <div>
+          <h4>History</h4>
+          <ul className="history">
+            {past.map((h, i) => <li key={h.at}><time>{new Date(h.at * 1000).toLocaleString()}</time> {name(h.device)} {i === state!.history.length - 1 ? 'was working' : 'took over'}</li>)}
+          </ul>
+        </div>
+      )}
+      <button onClick={() => change((l) => { l.pairs = l.pairs.filter((p) => p.id !== pair.id) })}>End this pair</button>
+    </section>
   )
 }
 

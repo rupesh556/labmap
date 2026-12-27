@@ -105,10 +105,10 @@ def test_checker_reports_up_and_down():
     async def go():
         server = await asyncio.start_server(lambda r, w: w.close(), "127.0.0.1", 0)
         port = server.sockets[0].getsockname()[1]
-        up = await checker._check(("127.0.0.1", "tcp", port))
+        up = await checker.check(("127.0.0.1", "tcp", port))
         server.close()
         await server.wait_closed()
-        return up, await checker._check(("127.0.0.1", "tcp", port)), await checker._check(("127.0.0.1", "ping", None))
+        return up, await checker.check(("127.0.0.1", "tcp", port)), await checker.check(("127.0.0.1", "ping", None))
     up, down, ping = asyncio.run(go())
     assert up is not None and down is None and ping is not None
 

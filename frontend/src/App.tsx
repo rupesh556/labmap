@@ -1,5 +1,5 @@
 import { ReactFlowProvider } from '@xyflow/react'
-import { Compass, EthernetPort, LogOut, Map, Moon, Redo2, Search, Server, Sun, Table2, Undo2 } from 'lucide-react'
+import { ArrowLeftRight, Compass, EthernetPort, LogOut, Map, Moon, Redo2, Search, Server, Sun, Table2, Undo2 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, setLoggedOutHandler } from './api'
 import { Diagram, StatusDot } from './Diagram'
@@ -103,9 +103,10 @@ function Workspace({ onLogout }: { onLogout: () => void }) {
     let timer: ReturnType<typeof setTimeout>
     async function poll() {
       try {
-        const [statuses, sync] = await Promise.all([api.status(), api.sync()])
+        const [statuses, sync, pairs] = await Promise.all([api.status(), api.sync(), api.pairs()])
         if (!stopped) {
           useStore.setState({ statuses })
+          useStore.getState().applyPairs(pairs)
           await useStore.getState().applySync(sync)
         }
       } catch { /* the save indicator reports a lost server */ }
@@ -148,6 +149,7 @@ function Workspace({ onLogout }: { onLogout: () => void }) {
         </nav>
         <div className="spacer" />
         <Find />
+        <Takeovers />
         <Tally />
         <SaveIndicator />
         <button className="icon" title="Undo (Ctrl+Z)" aria-label="Undo" disabled={!past.length} onClick={undo}><Undo2 size={17} /></button>
@@ -213,6 +215,16 @@ function Find() {
       )}
     </div>
   )
+}
+
+/** Stays in view as long as a standby does the work. */
+function Takeovers() {
+  const { lab, pairs, find } = useStore()
+  return lab.pairs.filter((p) => pairs[p.id]?.active === p.standby).map((p) => (
+    <button key={p.id} className="takeover" title={pairs[p.id].reason} onClick={() => find(p.standby)}>
+      <ArrowLeftRight size={14} aria-hidden /> {lab.devices.find((d) => d.id === p.standby)?.name} has taken over
+    </button>
+  ))
 }
 
 function Tally() {

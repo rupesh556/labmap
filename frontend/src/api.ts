@@ -30,6 +30,8 @@ export interface Status { up: boolean; ms: number | null; checked: number; since
 export interface Sync { read: number | null; error: string; up: Record<string, boolean>; seen: Record<string, Seen> }
 export interface Seen { count: number; names: string[]; neighbour: string }
 export interface SyncState { rev: number; switches: Record<string, Sync>; conflicts: string[] }
+/** A failover pair: who works (null when that can't be told), why, who doesn't answer, and who took over when, newest first. */
+export interface PairState { active: string | null; reason: string; down: string[]; answers: boolean | null; history: { device: string; at: number }[] }
 export interface ScanState { running: boolean; cidr: string; done: number; total: number; found: number; error: string }
 export interface FoundNetwork { cidr: string; router: string }
 export interface Host { id: number; ip: string; mac: string; maker: string; hostname: string; services: Service[]; kind: Kind; hidden: boolean; last_seen: number }
@@ -42,6 +44,7 @@ export const api = {
   getLab: () => call<{ rev: number; doc: Lab }>('GET', '/lab'),
   putLab: (rev: number, doc: Lab) => call<{ rev: number }>('PUT', '/lab', { rev, doc }),
   status: () => call<Record<string, Status>>('GET', '/status'),
+  pairs: () => call<Record<string, PairState>>('GET', '/pairs'),
   sync: () => call<SyncState>('GET', '/sync'),
   connectSwitch: (id: string, community: string) => call<SyncState>('PUT', `/switches/${id}`, { community }),
   readSwitch: (id: string) => call<SyncState>('POST', `/switches/${id}/read`),

@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Respons
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import auth, checker, db, scanner, switches
+from . import auth, checker, db, pairs, scanner, switches
 from .models import Lab
 
 FRONTEND = Path(__file__).resolve().parents[2] / "frontend" / "dist"
@@ -16,7 +16,7 @@ FRONTEND = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     db.init()
-    tasks = [asyncio.create_task(checker.run()), asyncio.create_task(switches.run())]
+    tasks = [asyncio.create_task(checker.run()), asyncio.create_task(switches.run()), asyncio.create_task(pairs.run())]
     yield
     await scanner.stop()
     for task in tasks:
@@ -97,6 +97,11 @@ def put_lab(body: SaveLab):
 @api.get("/status")
 async def status():
     return {i: {k: v for k, v in s.items() if k != "target"} for i, s in list(checker.statuses.items())}
+
+
+@api.get("/pairs")
+def pair_states():
+    return pairs.state()
 
 
 @api.get("/sync")
