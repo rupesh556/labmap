@@ -36,6 +36,15 @@ set the password right away then, because the first visitor chooses it.
 
 With Docker: `docker compose up -d --build`
 
+On an Ubuntu or Debian server, without Docker and opened through Apache:
+
+```bash
+sudo ./install-apache.sh
+```
+
+LabMap then runs as a service and starts with the server; Apache shows it on port 8080 (`sudo WEB_PORT=8090 ./install-apache.sh` for another one).
+To update: `git pull`, then the same command. The data is in `/var/lib/labmap`; what LabMap had in Docker or with `start.sh` is taken along the first time.
+
 ## Follow a real switch
 
 LabMap only reads (SNMP v2c, GETBULK); it can't change anything on a switch.
