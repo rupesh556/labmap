@@ -79,6 +79,13 @@ function DevicePanel({ d, lab }: { d: Device; lab: Lab }) {
       <Field label="Name" value={d.name} check={needed} max={100} onCommit={(v) => edit((x) => { x.name = v })} />
       <label className="field"><span>Type</span><TypeSelect value={d} onChange={(v) => edit((x) => { x.kind = v.kind; x.type = v.type })} /></label>
       <Field label="IP address" mono value={d.ip} placeholder="192.168.1.10" check={optional(isIp, 'Enter an IPv4 address such as 192.168.1.10')} onCommit={(v) => edit((x) => { x.ip = v })} />
+      {d.addresses.length > 0 && (
+        <div className="field"><span>Also has these addresses</span>
+          <ul className="addresses">{d.addresses.map((ip) => (
+            <li key={ip}><code>{ip}</code><button className="icon" aria-label={`Remove address ${ip}`} title="Remove" onClick={() => edit((x) => { x.addresses = x.addresses.filter((a) => a !== ip) })}><X size={13} /></button></li>
+          ))}</ul>
+        </div>
+      )}
       <Field label="MAC address" mono value={d.mac} placeholder="aa:bb:cc:dd:ee:ff" check={optional(isMac, 'Enter six pairs such as aa:bb:cc:dd:ee:ff')} onCommit={(v) => edit((x) => { x.mac = v.toLowerCase() })} />
       <Select label="Runs on" value={d.parent ?? ''} onChange={(v) => change((l) => setParent(l, d.id, v || null))}>
         <option value="">Its own hardware</option>

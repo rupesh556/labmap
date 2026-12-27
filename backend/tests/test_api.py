@@ -240,7 +240,7 @@ def test_finds_the_subnets_by_itself(client, pretend_network):
         "192.168.0.0/24": ("192.168.0.1", None, False),
         "192.168.2.0/23": ("192.168.2.1", 1, True),
         "192.168.20.0/25": ("192.168.20.1", 20, True),  # the VLAN of the port its device is plugged into
-        "192.168.50.0/24": ("", None, True),
+        "192.168.50.0/24": ("192.168.50.254", None, True),  # answers at the last address
         "192.168.60.0/24": ("", None, False),
         "192.168.77.0/24": ("192.168.77.1", None, False),
     }

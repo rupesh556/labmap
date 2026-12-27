@@ -6,6 +6,7 @@ between this server and the internet. Other devices stay under Discover until so
 """
 
 import asyncio
+import ipaddress
 import json
 import logging
 import re
@@ -82,12 +83,40 @@ def _add(doc: dict, kind: str, name: str, **more) -> str:
     return device["id"]
 
 
-def enter(gear: list[dict], hops: list[str]) -> set[str]:
+async def _gateways(gear: list[dict], began: float) -> set[str]:
+    """The addresses that are the first router's own, although it didn't say so over SNMP."""
+    _, doc = await asyncio.to_thread(db.load_lab)
+    hosts = [h["ip"] for h in await asyncio.to_thread(db.list_discovered) if h["last_seen"] >= began]
+    told = {ip for g in gear for ip in [*g["ips"], *g["own"]]}
+    usual = {s["gateway"] for s in await asyncio.to_thread(subnets.stored)} | {ip for ip in hosts if scanner.looks_like_gateway(ip)}
+    routers = {d["ip"] for d in doc["devices"] if d["kind"] == "router" and not d["parent"]}
+    ask = sorted((usual | routers) - told - {""})
+    return await subnets.on_the_first_router(ask, [ip for ip in hosts if ip not in ask and ip not in told])
+
+
+def _combine(doc: dict, main: str, ips: set[str]) -> None:
+    """Makes `ips` addresses of one device. Boxes that were only one of its addresses go; those somebody worked on stay."""
+    device = {d["id"]: d for d in doc["devices"]}
+    busy = {k[e]["device"] for k in doc["links"] for e in "ab"} | {p[k] for p in doc["pairs"] for k in ("primary", "standby")} \
+        | {d["parent"] for d in doc["devices"]} | set(db.switch_communities())
+    here = device[main]
+    for d in list(doc["devices"]):
+        if d["id"] == main or d["ip"] not in ips:
+            continue
+        plain = d["kind"] in ("router", "other", "server") and d["name"] in (d["ip"], f"Router {d['ip']}") and not (d["notes"] or d["rack"] or d["parent"] or d["type"])
+        if plain and d["id"] not in busy:
+            doc["devices"].remove(d)
+    taken = {d["ip"] for d in doc["devices"]} | {ip for d in doc["devices"] if d["id"] != main for ip in d["addresses"]}
+    here["addresses"] = sorted({*here["addresses"], *ips} - taken, key=lambda ip: tuple(map(int, ip.split("."))))[:500]
+
+
+def enter(gear: list[dict], hops: list[str], gateways: set[str] = frozenset()) -> set[str]:
     """Puts what was found in the diagram and follows it. Returns the devices that are new. What is there already stays."""
     for _ in range(5):
         rev, doc = db.load_lab()
         doc = Lab.model_validate(doc).model_dump()
-        by_ip = {d["ip"]: d["id"] for d in doc["devices"] if d["ip"]}
+        before = json.dumps(doc)
+        by_ip = {ip: d["id"] for d in doc["devices"] for ip in d["addresses"]} | {d["ip"]: d["id"] for d in doc["devices"] if d["ip"]}
         follow, new = {}, set()
         for g in gear:
             i = next((by_ip[ip] for ip in [*g["ips"], *g["own"]] if ip in by_ip), None)
@@ -106,7 +135,12 @@ def enter(gear: list[dict], hops: list[str]) -> set[str]:
                     new.add(by_ip[hop])
         if hops and not any(d["kind"] == "internet" for d in doc["devices"]):
             new.add(_add(doc, "internet", "Internet"))
-        if not new or db.save_lab(rev, Lab.model_validate(doc).model_dump()) is not None:
+        for g in gear:
+            if g["kind"] == "router":
+                _combine(doc, by_ip[g["ip"]], {ip for ip in [*g["ips"], *g["own"]] if ipaddress.IPv4Address(ip).is_private})
+        if hops and gateways:
+            _combine(doc, by_ip[hops[0]], set(gateways))
+        if json.dumps(doc) == before or db.save_lab(rev, Lab.model_validate(doc).model_dump()) is not None:
             for i, community in follow.items():
                 db.set_switch(i, community)
             return new
@@ -202,7 +236,7 @@ def _by_ip(doc: dict) -> dict[str, dict]:
     found = {}
     for d in doc["devices"]:
         r = switches.results.get(d["id"])
-        for ip in [d["ip"], *(s["ip"] for s in (r["snap"].get("subnets", []) if r and r["snap"] else []))]:
+        for ip in [d["ip"], *d["addresses"], *(s["ip"] for s in (r["snap"].get("subnets", []) if r and r["snap"] else []))]:
             if ip:
                 found.setdefault(ip, d)
     return found
@@ -321,7 +355,7 @@ def tree(doc: dict) -> dict:
         n["children"].sort(key=lambda c: place.get(c["port"], -1))
     for r in roots:
         leaves(r)
-    ips = {d["ip"] for d in doc["devices"]} | {ip for ip, d in known.items()}
+    ips = {d["ip"] for d in doc["devices"]} | known.keys()
     return {"roots": roots, "unplaced": sum(h["mac"] not in placed and h["mac"] not in mine and h["ip"] not in ips and not h["hidden"] for h in hosts)}
 
 
@@ -341,7 +375,8 @@ async def _run(communities: list[str]) -> None:
             progress["step"] = "ask"
             gear = await _gear(communities, began)
             hops = subnets.hops()
-            new |= await asyncio.to_thread(enter, gear, hops)
+            gateways = await _gateways(gear, began)
+            new |= await asyncio.to_thread(enter, gear, hops, gateways)
             progress["step"] = "read"
             while check.running:
                 await asyncio.sleep(0.5)

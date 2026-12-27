@@ -6,7 +6,7 @@ A self-hosted map of your homelab: a diagram that knows ports and VLANs, an inve
 
 - **Overview**: press **Map my network** and LabMap finds the subnets, devices, switches, firewalls, VLANs and cables by itself. Shows them in layers
   (internet, firewall, core, access, LANs) with the data on each cable, and the way from the internet down to every device, port by port.
-  VLANs and ports need the SNMP community of your switches
+  The gateways of the VLANs are shown as addresses of the one firewall they are on. VLANs and ports need the SNMP community of your switches
 - **Diagram**: add devices, drag cables from port to port, ports drawn like the real sockets, undo/redo, automatic arranging, PNG export, JSON backup
 - **Ports and VLANs**: every switch port with its mode (access or trunk), VLAN, tagged VLANs, speed, uplink mark and what is connected to it.
   Change many ports at once ("1-12, 15"), and see per VLAN which ports are in it. Cables take the network's colour, get thicker with speed, and trunks are drawn double

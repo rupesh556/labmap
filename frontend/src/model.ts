@@ -16,7 +16,10 @@ export interface Device {
   id: string; kind: Kind
   /** One of the user's own types. `kind` is then the one that type works like. */
   type: string | null
-  name: string; ip: string; mac: string; model: string; os: string; url: string; notes: string
+  name: string; ip: string
+  /** Its other addresses, such as the gateway of each VLAN on a firewall. */
+  addresses: string[]
+  mac: string; model: string; os: string; url: string; notes: string
   parent: string | null; x: number; y: number; ports: Port[]; services: Service[]
   check: { method: CheckMethod; port: number | null }
   /** Where it is mounted: u is the lowest unit it takes, counted from the bottom. */
@@ -67,7 +70,7 @@ export function newPort(name: string, type: PortType = 'rj45'): Port {
 export function newDevice(kind: Kind, over: Partial<Device> = {}): Device {
   const t = KINDS[kind]
   return {
-    id: uid(), kind, type: null, name: t.label, ip: '', mac: '', model: '', os: '', url: '', notes: '', parent: null, x: 0, y: 0,
+    id: uid(), kind, type: null, name: t.label, ip: '', addresses: [], mac: '', model: '', os: '', url: '', notes: '', parent: null, x: 0, y: 0,
     ports: [...t.ports.map((n) => newPort(n)), ...(t.wifi ? [newPort('wifi', 'wifi')] : [])],
     services: [], check: { method: 'none', port: null }, rack: null, u: 1, height: 1, ...over,
   }
@@ -81,7 +84,7 @@ export function normalize(doc: Lab): Lab {
     pairs: doc.pairs ?? [],
     types: doc.types ?? [],
     devices: doc.devices.map((d) => ({
-      ...d, type: d.type ?? null, rack: d.rack ?? null, u: d.u ?? 1, height: d.height ?? 1,
+      ...d, type: d.type ?? null, addresses: d.addresses ?? [], rack: d.rack ?? null, u: d.u ?? 1, height: d.height ?? 1,
       ports: d.ports.map((p) => ({ ...p, uplink: p.uplink ?? false, ifindex: p.ifindex ?? null, mode: p.mode ?? (p.tagged.length ? 'trunk' : 'access') })),
     })),
     links: doc.links.map((l) => ({ ...l, lacp: l.lacp ?? false, auto: l.auto ?? false })),

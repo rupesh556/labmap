@@ -47,6 +47,11 @@ def parse_ranges(text: str) -> tuple[str, list[str]]:
     return ", ".join(map(str, nets)), list(dict.fromkeys(str(ip) for n in nets for ip in n.hosts()))
 
 
+def looks_like_gateway(ip: str) -> bool:
+    """The first or last address, where nearly everybody puts the router."""
+    return ip.endswith((".1", ".254"))
+
+
 def guess_kind(ports: set[int], mac: str = "", is_router: bool = False) -> str:
     if is_router:
         return "router"
@@ -58,8 +63,6 @@ def guess_kind(ports: set[int], mac: str = "", is_router: bool = False) -> str:
         return "camera"
     if 5000 in ports and 5001 in ports:
         return "nas"
-    if 53 in ports and ports & {80, 443}:
-        return "router"
     if 3389 in ports:
         return "pc"
     if 22 in ports:
@@ -139,7 +142,7 @@ async def _scan(ips: list[str]) -> None:
             "maker": identify.maker(mac),
             "hostname": await identify.hostname(ip),
             "services": [{"name": SERVICES[p], "port": p} for p in sorted(ports)],
-            "kind": guess_kind(ports, mac, ip in routers),
+            "kind": guess_kind(ports, mac, ip in routers or (looks_like_gateway(ip) and 53 in ports)),
         })
         state["found"] += 1
 

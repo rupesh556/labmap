@@ -99,6 +99,8 @@ class Device(Strict):
     type: Id | None = None  # one of the user's own types
     name: Name
     ip: Annotated[str, AfterValidator(_ip)] = ""
+    # Its other addresses: a firewall is the gateway of every VLAN it serves
+    addresses: Annotated[list[Annotated[str, AfterValidator(_ip)]], Field(max_length=500)] = []
     mac: Annotated[str, AfterValidator(_mac)] = ""
     model: Short = ""
     os: Short = ""

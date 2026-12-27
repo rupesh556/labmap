@@ -126,13 +126,42 @@ def test_without_a_community(client, office):  # noqa: F811
     s = run(client, "")
     assert s["error"] == "" and s["gear"] == 0 and not s["asked"] and office["asked"] == []
     # The router is known all the same, and the rest waits under Discover
-    assert [x[2] for x in lines(s["tree"]["roots"])] == ["Internet", "Router 192.168.1.1"] and s["tree"]["unplaced"] == 4
+    assert [x[2] for x in lines(s["tree"]["roots"])] == ["Internet", "Router 192.168.1.1"] and s["tree"]["unplaced"] == 3
+    assert client.get("/api/lab").json()["doc"]["devices"][0]["addresses"] == ["192.168.10.1"]
 
 
 def test_a_firewall_without_snmp_still_gets_its_place(client, office):  # noqa: F811
     office["firewall"] = False
     names = [x[:3] for x in lines(run(client)["tree"]["roots"])]
     assert names[:4] == [(0, None, "Internet"), (1, "1", "Router 192.168.1.1"), (2, "LAN", "Core"), (3, "g2", "Floor 1")]
+
+
+def test_gateways_are_one_firewall(client, office, monkeypatch):  # noqa: F811
+    """As after "Add all" without SNMP: every gateway had become a device of its own."""
+    office["firewall"] = False
+    def box(i, ip, **more):
+        return {"id": i, "kind": "router", "name": ip, "ip": ip, **more}
+    boxes = [box("a", "192.168.1.1", name="Firewall"), box("b", "192.168.10.1"), box("c", "192.168.20.1"), box("d", "192.168.30.1", notes="mine"), box("e", "192.168.40.120")]
+    client.put("/api/lab", json={"rev": 1, "doc": {"devices": boxes}})
+    through = {"on": False}
+
+    async def ping(ip, timeout=1, count=1, hops=64):
+        alive = ip in {*SNAPS, "192.168.10.1", "192.168.20.1", "192.168.30.1", "192.168.40.120", "192.168.40.1", "192.168.10.5"}
+        own = ip in SNAPS or (ip.endswith(".1") and ip != "192.168.40.1")  # 192.168.40.1 is on another router, further on
+        return 1.0 if alive and (hops > 1 or own or through["on"]) else None
+    monkeypatch.setattr(probe, "ping", ping)
+    s = run(client)
+    devices = {d["name"]: d for d in client.get("/api/lab").json()["doc"]["devices"]}
+    # What somebody wrote notes on stays, and so does a device that isn't the firewall
+    assert devices.keys() == {"Firewall", "192.168.30.1", "192.168.40.120", "Core", "Floor 1", "Internet"}
+    assert devices["Firewall"]["addresses"] == ["192.168.10.1", "192.168.20.1"]
+    gateways = {x["cidr"]: x["gateway"] for x in s["subnets"]}
+    assert gateways["192.168.20.0/24"] == "192.168.20.1" and gateways["192.168.40.0/24"] == "192.168.40.1"
+    # A firewall that lets everything through: then the usual gateway addresses are its own
+    through["on"] = True
+    run(client)
+    devices = {d["name"]: d for d in client.get("/api/lab").json()["doc"]["devices"]}
+    assert devices["Firewall"]["addresses"] == ["192.168.10.1", "192.168.20.1", "192.168.40.1"] and "192.168.40.120" in devices
 
 
 def test_stopping_and_starting_twice(client, office, monkeypatch):  # noqa: F811

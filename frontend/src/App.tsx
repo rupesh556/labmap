@@ -196,7 +196,7 @@ function Find() {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
   const q = text.trim().toLowerCase()
-  const hits = q ? lab.devices.filter((d) => [d.name, d.ip, d.mac, d.model].some((v) => v.toLowerCase().includes(q))).slice(0, 8) : []
+  const hits = q ? lab.devices.filter((d) => [d.name, d.ip, ...d.addresses, d.mac, d.model].some((v) => v.toLowerCase().includes(q))).slice(0, 8) : []
   function pick(id: string) {
     useStore.getState().find(id)
     setText(''); setOpen(false); input.current?.blur()

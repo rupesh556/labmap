@@ -8,10 +8,10 @@ import time
 import httpx
 
 
-async def ping(ip: str, timeout: int = 1, count: int = 1) -> float | None:
-    """Round-trip time in ms, or None when none of `count` pings is answered."""
+async def ping(ip: str, timeout: int = 1, count: int = 1, hops: int = 64) -> float | None:
+    """Round-trip time in ms, or None when none of `count` pings is answered. It gets no further than `hops` routers."""
     proc = await asyncio.create_subprocess_exec(
-        "ping", "-n", "-c", str(count), "-W", str(timeout), ip,
+        "ping", "-n", "-c", str(count), "-W", str(timeout), "-t", str(hops), ip,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
     )
     try:

@@ -38,7 +38,7 @@ export function Discover() {
   }
   const start = (e: FormEvent) => { e.preventDefault(); void act(() => api.startScan(range)) }
 
-  const known = (h: Host) => lab.devices.find((d) => (h.mac && d.mac === h.mac) || d.ip === h.ip)
+  const known = (h: Host) => lab.devices.find((d) => (h.mac && d.mac === h.mac) || d.ip === h.ip || d.addresses.includes(h.ip))
   const visible = hosts.filter((h) => h.hidden === showHidden)
   const fresh = visible.filter((h) => !known(h))
 
@@ -88,8 +88,8 @@ export function Discover() {
                     <td className="mono">{h.ip}{h.mac && <small>{h.mac}</small>}</td>
                     <td>{h.hostname}{h.maker && <small>{h.maker}</small>}</td>
                     <td className="services">{h.services.map((s) => <span key={s.port} title={`Port ${s.port}`}>{s.name}</span>)}</td>
-                    <td><TypeSelect aria-label={`Type of ${h.ip}`} value={device ?? kinds[h.id] ?? { kind: h.kind, type: null }}
-                      onChange={(v) => (device ? change((l) => { Object.assign(l.devices.find((d) => d.id === device.id)!, { kind: v.kind, type: v.type }) }) : setKinds((k) => ({ ...k, [h.id]: v })))} /></td>
+                    <td>{device?.addresses.includes(h.ip) ? <>Gateway<small>of {device.name}</small></> : <TypeSelect aria-label={`Type of ${h.ip}`} value={device ?? kinds[h.id] ?? { kind: h.kind, type: null }}
+                      onChange={(v) => (device ? change((l) => { Object.assign(l.devices.find((d) => d.id === device.id)!, { kind: v.kind, type: v.type }) }) : setKinds((k) => ({ ...k, [h.id]: v })))} />}</td>
                     <td>{new Date(h.last_seen * 1000).toLocaleString()}</td>
                     <td className="actions">
                       {device ? <button className="text" onClick={() => select({ type: 'device', id: device.id })}>In your lab</button>

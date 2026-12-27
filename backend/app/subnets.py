@@ -128,13 +128,42 @@ async def find() -> list[dict]:
             break
         hops.append(hop)
         add(around(hop), "On the way to the internet", hop, False)
-    db.set_setting("hops", json.dumps(hops or [r for r in [router] if r]))
+    # A firewall that hides itself from traceroute is still the first one on the way
+    db.set_setting("hops", json.dumps(([router] if router and router not in hops else []) + hops))
     for d in doc["devices"]:
         if d["ip"]:
-            add(around(d["ip"]), f"{d['name']} is in it", d["ip"] if d["kind"] == "router" else "", False)
+            add(around(d["ip"]), f"{d['name']} is in it", d["ip"] if d["kind"] == "router" and d["ip"].endswith((".1", ".254")) else "", False)
+        for ip in d.get("addresses", []):
+            add(around(ip), f"{d['name']} is its gateway", ip, False)
     for ip in await _try_common_routers(list(found)):
         add(around(ip), f"A router answers at {ip}", ip, False)
+    async def gateway(net: IPv4Network, subnet: dict) -> None:
+        own = await asyncio.to_thread(_own_ip, net)
+        ends = [str(net[1]), str(net[-2])]
+        answers = await asyncio.gather(*(probe.ping(ip, 1, 2) for ip in ends))
+        subnet["gateway"] = next((ip for ip, ms in zip(ends, answers) if ms is not None and ip != own), "")
+    await asyncio.gather(*(gateway(n, s) for n, s in found.items() if not s["gateway"]))
     return [found[n] for n in sorted(found)]
+
+
+async def on_the_first_router(ips: list[str], others: list[str]) -> set[str]:
+    """Which of these addresses are the first router's own: the gateways of the VLANs it serves.
+
+    A ping that may pass no router still reaches the first router itself, whichever of its addresses it is sent to.
+    Some firewalls let such a ping through all the same. Then `others`, which are ordinary devices, answer it too, and it
+    tells nothing: in that case the usual gateway addresses are taken to be the firewall's.
+    """
+    near = [net for _, net, _ in routes()]
+    ips = [ip for ip in ips if not any(IPv4Address(ip) in n for n in near)]
+    others = [ip for ip in others if ip not in ips and not any(IPv4Address(ip) in n for n in near)][:8]
+    limit = asyncio.Semaphore(64)
+
+    async def answers(ip: str) -> bool:
+        async with limit:
+            return await probe.ping(ip, 1, 2, 1) is not None
+    if any(await asyncio.gather(*map(answers, others))):
+        return {ip for ip in ips if ip.endswith((".1", ".254"))}
+    return {ip for ip, yes in zip(ips, await asyncio.gather(*map(answers, ips))) if yes}
 
 
 def addresses(subnet: dict, known: set[str]) -> list[str]:
