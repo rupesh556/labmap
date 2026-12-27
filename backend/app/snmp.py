@@ -71,7 +71,7 @@ def _value(tag: int, body: bytes) -> Value:
         return int.from_bytes(body, "big", signed=True)
     if tag in (0x41, 0x42, 0x43, 0x46):  # Counter32, Gauge32, TimeTicks, Counter64
         return int.from_bytes(body, "big")
-    return body if tag == 4 else None
+    return body if tag in (4, 0x40) else None  # text, IP address
 
 
 def request(community: str, request_id: int, oid: Oid, count: int) -> bytes:

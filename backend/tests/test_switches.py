@@ -202,6 +202,24 @@ def test_a_failed_read_leaves_the_lab_alone(client, real_switch, monkeypatch):  
     assert client.get("/api/lab").json() == before
 
 
+def test_a_firewall_tells_its_subnets(client, monkeypatch, quick):  # noqa: F811
+    ip4 = lambda *b: bytes(b)  # noqa: E731
+    t = {switches.IF_TYPE + (1,): 6, switches.IF_NAME + (1,): b"X0", switches.IF_TYPE + (2,): 136, switches.IF_NAME + (2,): b"X0:V20",
+         switches.IF_TYPE + (3,): 6, switches.IF_NAME + (3,): b"X1", switches.IF_MAC + (1,): bytes(MAC)}
+    for ip, n, mask in [((192, 168, 1, 1), 1, ip4(255, 255, 255, 0)), ((192, 168, 20, 1), 2, ip4(255, 255, 254, 0)), ((8, 8, 4, 4), 3, ip4(255, 255, 255, 0))]:
+        t[switches.IP_IFINDEX + ip] = n
+        t[switches.IP_MASK + ip] = mask
+    t[switches.IP_NEIGHBOURS + (2, 192, 168, 20, 9)] = bytes(MAC)
+    snap = read(t)
+    assert snap["ports"] == [] and snap["arp"] == {"192.168.20.9": "aa:bb:cc:00:00:01"} and snap["macs"] == ["aa:bb:cc:00:00:01"]
+    assert snap["subnets"] == [{"cidr": "192.168.1.0/24", "ip": "192.168.1.1", "vlan": None}, {"cidr": "192.168.20.0/23", "ip": "192.168.20.1", "vlan": 20}]
+    # The VLAN gets its subnet, and the ports drawn by hand stay
+    lab = copy.deepcopy(LAB)
+    lab["networks"][0] |= {"vlan": 20, "subnet": ""}
+    after = switches.apply(lab, "a", snap)
+    assert after["networks"][0]["subnet"] == "192.168.20.0/23" and [p["id"] for p in after["devices"][0]["ports"]] == ["p1", "p2", "w"]
+
+
 def test_checking_once(client, real_switch, monkeypatch):  # noqa: F811
     client.put("/api/switches/a", json={"community": "secret-word"})
     assert client.get("/api/check").json() == {"auto": False, "running": False, "at": None, "changes": []}

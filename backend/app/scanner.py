@@ -3,12 +3,13 @@
 import asyncio
 import ipaddress
 import logging
-import socket
+import time
 from pathlib import Path
 
-from . import db, identify, probe
+from . import db, identify, probe, subnets
 
-MAX_ADDRESSES = 1024
+MAX_ADDRESSES = 4096
+MAX_WHOLE = 16384  # when LabMap finds the subnets itself
 SERVICES = {
     21: "FTP", 22: "SSH", 23: "Telnet", 53: "DNS", 80: "HTTP", 139: "NetBIOS", 443: "HTTPS", 445: "SMB",
     554: "RTSP", 631: "IPP", 1883: "MQTT", 2049: "NFS", 3000: "Web (3000)", 3306: "MySQL", 3389: "RDP",
@@ -22,7 +23,7 @@ KNOCK = [22, 80, 443, 445, 3389]
 ARP_SETTLE = 9
 
 log = logging.getLogger("uvicorn.error")
-state: dict = {"running": False, "cidr": "", "done": 0, "total": 0, "found": 0, "error": ""}
+state: dict = {"running": False, "cidr": "", "done": 0, "total": 0, "found": 0, "error": "", "whole": False, "searching": False}
 _task: asyncio.Task | None = None
 
 
@@ -34,6 +35,8 @@ def parse_ranges(text: str) -> tuple[str, list[str]]:
             net = ipaddress.IPv4Network(part, strict=False)
         except ValueError:
             raise ValueError(f"{part} is not a range such as 192.168.1.0/24") from None
+        if net.overlaps(ipaddress.IPv4Network("0.0.0.0/8")):
+            raise ValueError(f"{part} is no real network. Leave the field empty to let LabMap find your subnets")
         if not net.is_private:
             raise ValueError("Only private ranges can be scanned (10.x, 172.16-31.x, 192.168.x)")
         nets.append(net)
@@ -42,34 +45,6 @@ def parse_ranges(text: str) -> tuple[str, list[str]]:
     if sum(n.num_addresses for n in nets) > MAX_ADDRESSES:
         raise ValueError(f"That is too much for one scan: {MAX_ADDRESSES} addresses is the most")
     return ", ".join(map(str, nets)), list(dict.fromkeys(str(ip) for n in nets for ip in n.hosts()))
-
-
-def suggested_range() -> str:
-    """The /24 this machine is in. Connecting a UDP socket only picks a route; it sends nothing."""
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-        try:
-            s.connect(("10.255.255.255", 1))
-            ip = s.getsockname()[0]
-        except OSError:
-            return ""
-    return str(ipaddress.IPv4Network(f"{ip}/24", strict=False))
-
-
-async def networks() -> list[dict]:
-    """Ranges worth scanning: this machine's own, and those of the routers between it and the internet."""
-    own = suggested_range()
-    found = [{"cidr": own, "router": ""}] if own else []
-    for router in await probe.routers_on_the_way():
-        cidr = str(ipaddress.IPv4Network(f"{router}/24", strict=False))
-        known = next((n for n in found if n["cidr"] == cidr), None)
-        # Providers run their own networks on 10.x and 172.x; past the first such router it's not the home any more
-        if not known and not router.startswith("192.168."):
-            break
-        if known:
-            known["router"] = known["router"] or router
-        else:
-            found.append({"cidr": cidr, "router": router})
-    return found
 
 
 def guess_kind(ports: set[int], mac: str = "", is_router: bool = False) -> str:
@@ -104,10 +79,52 @@ def arp_table(text: str | None = None) -> dict[str, str]:
     return {r[0]: r[3].lower() for r in rows if len(r) >= 6 and int(r[2], 16) & 2 and r[3] != "00:00:00:00:00:00"}
 
 
+async def _whole() -> None:
+    """Finds the subnets, then the devices in each."""
+    began = time.time()
+    try:
+        state["searching"] = True
+        found = await subnets.find()
+        _, doc = await asyncio.to_thread(db.load_lab)
+        known = {d["ip"] for d in doc["devices"] if d["ip"]} | arp_table().keys() | subnets.arp().keys()
+        plan: dict[str, None] = {}
+        reached = []
+        for s in found:
+            ips = subnets.addresses(s, known)
+            if len(plan) + len(ips) <= MAX_WHOLE:
+                plan |= dict.fromkeys(ips)
+                reached.append(s)
+        state.update(searching=False, cidr=", ".join(s["cidr"] for s in found), total=len(plan))
+        # The subnets show up right away, the devices one by one
+        await asyncio.to_thread(subnets.keep, [s | {"scanned": None} for s in found], 0, True)
+    except asyncio.CancelledError:
+        state.update(running=False, searching=False, error="Scan stopped")
+        raise
+    except Exception:
+        log.exception("Looking for subnets failed")
+        state.update(running=False, searching=False, error="Looking for subnets failed; see the server log")
+        return
+    if not found:
+        state.update(running=False, error="No subnet found. Enter a range such as 192.168.1.0/24")
+        return
+    await _scan(list(plan))
+    if not state["error"]:
+        await asyncio.to_thread(subnets.keep, reached + [s for s in found if s not in reached], began, True)
+
+
+async def _part(ips: list[str], nets: list[str]) -> None:
+    began = time.time()
+    await _scan(ips)
+    if not state["error"]:
+        entered = [{"cidr": n, "gateway": "", "name": "", "vlan": None, "how": "You scanned it", "sure": True} for n in nets]
+        await asyncio.to_thread(subnets.keep, entered, began, False)
+
+
 async def _scan(ips: list[str]) -> None:
-    hosts, connections = asyncio.Semaphore(64), asyncio.Semaphore(200)
+    hosts, connections = asyncio.Semaphore(128), asyncio.Semaphore(200)
     silent: list[str] = []
-    routers = set(await probe.routers_on_the_way())
+    routers = set(await probe.routers_on_the_way()) | {s["gateway"] for s in await asyncio.to_thread(subnets.stored)} - {""}
+    told = subnets.arp()
 
     async def is_open(ip: str, port: int) -> int | None:
         async with connections:
@@ -115,7 +132,7 @@ async def _scan(ips: list[str]) -> None:
 
     async def record(ip: str) -> None:
         ports = {p for p in await asyncio.gather(*(is_open(ip, p) for p in SERVICES)) if p}
-        mac = arp_table().get(ip, "")
+        mac = arp_table().get(ip) or told.get(ip, "")
         await asyncio.to_thread(db.upsert_discovered, {
             "ip": ip,
             "mac": mac,
@@ -155,13 +172,15 @@ async def _scan(ips: list[str]) -> None:
         state["running"] = False
 
 
-def start(cidr: str) -> None:
+def start(cidr: str = "") -> None:
+    """Scans these ranges, or the whole network when there are none."""
     global _task
-    shown, ips = parse_ranges(cidr)
+    whole = not cidr.strip()
+    shown, ips = ("", []) if whole else parse_ranges(cidr)
     if state["running"]:
         raise RuntimeError("A scan is already running")
-    state.update(running=True, cidr=shown, done=0, total=len(ips), found=0, error="")
-    _task = asyncio.create_task(_scan(ips))
+    state.update(running=True, cidr=shown, done=0, total=len(ips), found=0, error="", whole=whole, searching=whole)
+    _task = asyncio.create_task(_whole() if whole else _part(ips, shown.split(", ")))
 
 
 async def stop() -> None:
@@ -169,4 +188,4 @@ async def stop() -> None:
         _task.cancel()
         await asyncio.gather(_task, return_exceptions=True)
         # cancelled before its first step, the task never reaches its own cleanup
-        state["running"] = False
+        state.update(running=False, searching=False)

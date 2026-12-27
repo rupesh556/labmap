@@ -4,6 +4,7 @@ import asyncio
 import ipaddress
 import logging
 import os
+import re
 import secrets
 import time
 from typing import get_args
@@ -45,6 +46,10 @@ PVID = (1, 3, 6, 1, 2, 1, 17, 7, 1, 4, 5, 1, 1)
 # Which MAC address was seen on which port, per VLAN; older switches only have the plain table
 SEEN = (1, 3, 6, 1, 2, 1, 17, 7, 1, 2, 2, 1, 2)
 SEEN_PLAIN = (1, 3, 6, 1, 2, 1, 17, 4, 3, 1, 2)
+# IP-MIB: the addresses the device has itself, with the interface and the mask, and the devices it knows
+IP_IFINDEX = (1, 3, 6, 1, 2, 1, 4, 20, 1, 2)
+IP_MASK = (1, 3, 6, 1, 2, 1, 4, 20, 1, 3)
+IP_NEIGHBOURS = (1, 3, 6, 1, 2, 1, 4, 22, 1, 2)
 # IEEE8023-LAG-MIB: the LAG a port is in
 LAG_OF_PORT = (1, 2, 840, 10006, 300, 43, 1, 2, 1, 1, 13)
 
@@ -110,6 +115,33 @@ async def _seen(r: snmp.Reader) -> dict[int, set[str]]:
     return found
 
 
+async def _addresses(r: snmp.Reader, names: dict[int, str]) -> tuple[list[dict], dict[str, str]]:
+    """The subnets the device is in, and the MAC addresses it knows by IP. A firewall is in every VLAN it serves. A bonus too."""
+    subnets, arp = [], {}
+    try:
+        async with asyncio.timeout(20):
+            masks, on = await r.walk(IP_MASK), await r.walk(IP_IFINDEX)
+            for index, mask in masks.items():
+                if len(index) != 4 or not isinstance(mask, bytes) or len(mask) != 4:
+                    continue
+                ip = ipaddress.IPv4Address(bytes(index))
+                try:
+                    net = ipaddress.IPv4Network(f"{ip}/{ipaddress.IPv4Address(mask)}", strict=False)
+                except ValueError:
+                    continue
+                if not net.is_private or net.is_loopback or not 8 <= net.prefixlen <= 30:
+                    continue
+                # "X0:V20" on a SonicWall, "vlan 20" or "Vlan20" on others
+                vlan = re.search(r"(?:vlan\D{0,3}|:v)(\d{1,4})\b", names.get(on.get(index), ""), re.IGNORECASE)
+                subnets.append({"cidr": str(net), "ip": str(ip), "vlan": int(vlan[1]) if vlan and 1 <= int(vlan[1]) <= 4094 else None})
+            for index, mac in (await r.walk(IP_NEIGHBOURS)).items():
+                if len(index) == 5 and _mac(mac) and ipaddress.IPv4Address(bytes(index[1:])).is_private:
+                    arp[str(ipaddress.IPv4Address(bytes(index[1:])))] = _mac(mac)
+    except (snmp.SnmpError, TimeoutError, ValueError):
+        pass
+    return subnets, arp
+
+
 async def _traffic(r: snmp.Reader) -> dict[int, list[float]]:
     """Mbit/s in and out of each port, by ifindex, measured over a few seconds. A bonus too."""
     try:
@@ -158,6 +190,7 @@ async def read(ip: str, community: str, port: int = 161) -> dict:
         labels = {i: {_text(names.get(i)).lower(), _text(descr.get(i)).lower(), _mac(macs.get(i))} - {""}
                   for i, t in types.items() if t in ETHERNET}
         neighbours = await _neighbours(r, labels, base)
+        subnets, arp = await _addresses(r, {i: _text(names.get(i)) or _text(descr.get(i)) for i in types})
         traffic = await _traffic(r)
 
     vlans = sorted(v for v in egress if 1 <= v <= 4094)
@@ -168,6 +201,9 @@ async def read(ip: str, community: str, port: int = 161) -> dict:
     unit = {i: text[i].rpartition("/")[0] for i in physical}
     present = {unit[i] for i in physical if oper.get(i) != NOT_PRESENT}
     physical = [i for i in physical if unit[i] in present]
+    itself = {"macs": sorted({_mac(m) for m in [*macs.values(), *base_mac.values()]} - {""}), "subnets": subnets, "arp": arp}
+    if subnets and (not physical or not vlans):
+        return {"ports": [], "vlans": {}} | itself  # a firewall or router: no switch ports, but it knows the subnets
     if not physical or not vlans:
         raise snmp.SnmpError("The switch answers, but doesn't tell its ports and VLANs over SNMP")
     # A port in a LAG has no VLANs of its own: the LAG has them
@@ -189,8 +225,7 @@ async def read(ip: str, community: str, port: int = 161) -> dict:
             "traffic": traffic.get(i), "up": oper.get(i) == UP, "speed": mbit if mbit in SPEEDS else None,
             "untagged": native, "tagged": tagged,
         })
-    return {"ports": ports, "vlans": {v: vlan_names.get(v, "") for v in vlans},
-            "macs": sorted({_mac(m) for m in [*macs.values(), *base_mac.values()]} - {""})}
+    return {"ports": ports, "vlans": {v: vlan_names.get(v, "") for v in vlans}} | itself
 
 
 def apply(doc: dict, device_id: str, snap: dict) -> dict:
@@ -206,6 +241,14 @@ def apply(doc: dict, device_id: str, snap: dict) -> dict:
             used = {n["color"] for n in lab["networks"]}
             color = next((c for c in COLORS if c not in used), COLORS[len(lab["networks"]) % len(COLORS)])
             lab["networks"].append({"id": ids[vlan], "name": name[:100] or f"VLAN {vlan}", "vlan": vlan, "subnet": "", "color": color})
+
+    entered = {n["subnet"] for n in lab["networks"]}
+    for s in snap.get("subnets", []):
+        for n in lab["networks"]:
+            if n["vlan"] is not None and n["vlan"] == s["vlan"] and not n["subnet"] and s["cidr"] not in entered:
+                n["subnet"] = s["cidr"]
+    if not snap["ports"]:
+        return Lab.model_validate(lab).model_dump()
 
     wired = [p for p in device["ports"] if p["type"] != "wifi"]
     known = {p["ifindex"]: p for p in wired if p["ifindex"] is not None}

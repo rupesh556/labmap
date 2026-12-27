@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Respons
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import auth, check, checker, db, pairs, scanner, switches
+from . import auth, check, checker, db, pairs, scanner, subnets, survey, switches
 from .models import Lab
 
 FRONTEND = Path(__file__).resolve().parents[2] / "frontend" / "dist"
@@ -20,6 +20,7 @@ async def lifespan(_: FastAPI):
     pairs.load()
     tasks = [asyncio.create_task(checker.run()), asyncio.create_task(switches.run()), asyncio.create_task(pairs.run())]
     yield
+    await survey.stop()
     await scanner.stop()
     for task in tasks:
         task.cancel()
@@ -43,7 +44,12 @@ class SaveLab(BaseModel):
 
 
 class ScanRequest(BaseModel):
-    cidr: Annotated[str, Field(max_length=200)]
+    cidr: Annotated[str, Field(max_length=200)] = ""
+
+
+class SurveyRequest(BaseModel):
+    # One or more SNMP communities, separated by spaces. Without any, those of the switches followed already are used.
+    community: Annotated[str, Field(max_length=300)] = ""
 
 
 class SwitchLogin(BaseModel):
@@ -169,13 +175,8 @@ def disconnect_switch(device_id: str):
 
 
 @api.get("/scan")
-async def scan_state():
-    return scanner.state
-
-
-@api.get("/networks")
-async def networks():
-    return await scanner.networks()
+def scan_state():
+    return scanner.state | {"subnets": subnets.stored()}
 
 
 @api.post("/scan")
@@ -186,13 +187,33 @@ async def scan_start(body: ScanRequest):
         raise HTTPException(400, str(e)) from e
     except RuntimeError as e:
         raise HTTPException(409, str(e)) from e
-    return scanner.state
+    return scan_state()
 
 
 @api.delete("/scan")
 async def scan_stop():
     await scanner.stop()
-    return scanner.state
+    return await asyncio.to_thread(scan_state)
+
+
+@api.get("/survey")
+def survey_state():
+    return survey.state()
+
+
+@api.post("/survey")
+async def survey_start(body: SurveyRequest):
+    try:
+        survey.start(body.community.split())
+    except RuntimeError as e:
+        raise HTTPException(409, str(e)) from e
+    return await asyncio.to_thread(survey.state)
+
+
+@api.delete("/survey")
+async def survey_stop():
+    await survey.stop()
+    return await asyncio.to_thread(survey.state)
 
 
 @api.get("/discovered")

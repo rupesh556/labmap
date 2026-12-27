@@ -46,6 +46,8 @@ def init() -> None:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     with connect() as con:
         con.executescript(SCHEMA)
+        # Found by scanning "0.0.0.0", which only ever was this server itself
+        con.execute("DELETE FROM discovered WHERE ip LIKE '0.%'")
         if "maker" not in [c["name"] for c in con.execute("PRAGMA table_info(discovered)")]:
             con.execute("ALTER TABLE discovered ADD COLUMN maker TEXT NOT NULL DEFAULT ''")
         if "user_rev" not in [c["name"] for c in con.execute("PRAGMA table_info(lab)")]:
