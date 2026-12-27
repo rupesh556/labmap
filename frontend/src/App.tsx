@@ -1,9 +1,10 @@
 import { ReactFlowProvider } from '@xyflow/react'
-import { Compass, EthernetPort, LogOut, Map, Redo2, Server, Table2, Undo2 } from 'lucide-react'
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { Compass, EthernetPort, LogOut, Map, Redo2, Search, Server, Table2, Undo2 } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, setLoggedOutHandler } from './api'
-import { Diagram } from './Diagram'
+import { Diagram, StatusDot } from './Diagram'
 import { Discover } from './Discover'
+import { KindIcon } from './icons'
 import { Inventory } from './Inventory'
 import { Panel } from './Panel'
 import { PortsView } from './Ports'
@@ -93,7 +94,9 @@ const VIEWS: { id: View; label: string; Icon: typeof Map }[] = [
 ]
 
 function Workspace({ onLogout }: { onLogout: () => void }) {
-  const { view, setView, undo, redo, past, future, toast, save } = useStore()
+  const { view, setView, undo, redo, past, future, toast, save, selected, select } = useStore()
+  // On a small screen the details cover the page, so they shouldn't follow you to the next one
+  const go = (v: View) => { if (matchMedia('(max-width: 860px)').matches) select(null); setView(v) }
 
   useEffect(() => {
     let stopped = false
@@ -138,12 +141,13 @@ function Workspace({ onLogout }: { onLogout: () => void }) {
         <strong className="brand">LabMap</strong>
         <nav aria-label="Views">
           {VIEWS.map(({ id, label, Icon }) => (
-            <button key={id} className="tab" aria-current={view === id ? 'page' : undefined} onClick={() => setView(id)}>
+            <button key={id} className="tab" aria-label={label} title={label} aria-current={view === id ? 'page' : undefined} onClick={() => go(id)}>
               <Icon size={16} aria-hidden /> <span>{label}</span>
             </button>
           ))}
         </nav>
         <div className="spacer" />
+        <Find />
         <Tally />
         <SaveIndicator />
         <button className="icon" title="Undo (Ctrl+Z)" aria-label="Undo" disabled={!past.length} onClick={undo}><Undo2 size={17} /></button>
@@ -157,9 +161,54 @@ function Workspace({ onLogout }: { onLogout: () => void }) {
         {view === 'racks' && <Racks />}
         {view === 'inventory' && <Inventory />}
         {view === 'discover' && <Discover />}
-        <Panel />
+        {(view === 'diagram' || (view === 'ports' ? selected?.type === 'link' : selected)) && <Panel />}
       </div>
       {toast && <div className="toast" role="status">{toast}</div>}
+    </div>
+  )
+}
+
+function Find() {
+  const lab = useStore((s) => s.lab)
+  const [text, setText] = useState('')
+  const [open, setOpen] = useState(false)
+  const [at, setAt] = useState(0)
+  const input = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); input.current?.focus(); input.current?.select() }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+  const q = text.trim().toLowerCase()
+  const hits = q ? lab.devices.filter((d) => [d.name, d.ip, d.mac, d.model].some((v) => v.toLowerCase().includes(q))).slice(0, 8) : []
+  function pick(id: string) {
+    useStore.getState().find(id)
+    setText(''); setOpen(false); input.current?.blur()
+  }
+  return (
+    <div className="find" onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false) }}>
+      <Search size={15} aria-hidden />
+      <input ref={input} type="search" role="combobox" aria-expanded={open && !!q} aria-controls="find-hits" aria-activedescendant={open && hits[at] ? `hit-${hits[at].id}` : undefined}
+        aria-label="Find a device" placeholder="Find a device or IP" title="Ctrl+K" value={text} onFocus={() => setOpen(true)}
+        onChange={(e) => { setText(e.target.value); setAt(0); setOpen(true) }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && hits[at]) pick(hits[at].id)
+          else if (e.key === 'Escape') { setText(''); input.current?.blur() }
+          else if (e.key === 'ArrowDown') { e.preventDefault(); setAt(Math.min(at + 1, hits.length - 1)) }
+          else if (e.key === 'ArrowUp') { e.preventDefault(); setAt(Math.max(at - 1, 0)) }
+        }} />
+      {open && q && (
+        <div className="hits" id="find-hits" role="listbox" aria-label="Devices found">
+          {hits.map((d, i) => (
+            <button key={d.id} id={`hit-${d.id}`} role="option" aria-selected={i === at} tabIndex={-1} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(d.id)}>
+              <KindIcon kind={d.kind} size={15} /> <span>{d.name}</span> <code>{d.ip}</code> <StatusDot id={d.id} />
+            </button>
+          ))}
+          {!hits.length && <p className="hint">No device matches.</p>}
+        </div>
+      )}
     </div>
   )
 }

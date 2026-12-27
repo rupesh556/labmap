@@ -1,19 +1,19 @@
 import dagre from '@dagrejs/dagre'
 import {
   Background, BaseEdge, ConnectionMode, Controls, EdgeLabelRenderer, getNodesBounds, getSmoothStepPath, getViewportForBounds,
-  Handle, Position, ReactFlow, useInternalNode, useNodesState, useReactFlow, useUpdateNodeInternals,
+  Handle, Position, ReactFlow, useInternalNode, useNodesInitialized, useNodesState, useReactFlow, useUpdateNodeInternals,
   type Connection, type Edge, type EdgeProps, type Node, type NodeProps,
 } from '@xyflow/react'
 import { toPng } from 'html-to-image'
-import { Download, FileDown, FileUp, LayoutGrid } from 'lucide-react'
-import { memo, useEffect, useMemo, useRef, type ChangeEvent, type DragEvent } from 'react'
+import { Download, FileDown, FileUp, LayoutGrid, X } from 'lucide-react'
+import { memo, useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from 'react'
 import { KindIcon } from './icons'
-import { findPort, KIND_LIST, KINDS, linkAt, linkRefusal, networkOf, newDevice, normalize, speedLabel, uid, type Device, type Kind, type Lab, type Port } from './model'
+import { findPort, KIND_LIST, KINDS, linkAt, linkRefusal, netLabel, networkOf, newDevice, normalize, speedLabel, uid, type Device, type Kind, type Lab, type Port } from './model'
 import { portRows } from './Ports'
 import { useStore } from './store'
 
 type DeviceNodeType = Node<{ device: Device }, 'device'>
-type CableType = Edge<{ color: string; width: number; wifi: boolean; trunk: boolean; label: string; lacp: boolean; lane: number }, 'cable'>
+type CableType = Edge<{ color: string; width: number; wifi: boolean; trunk: boolean; label: string; lacp: boolean; lane: number; faded: boolean; ends: [string, string] | null }, 'cable'>
 
 const NEUTRAL = '#8b97a8'
 const TRUNK = '#d5dbe4'
@@ -26,15 +26,18 @@ export function StatusDot({ id }: { id: string }) {
   return <i className={`dot ${s.up ? 'up' : 'down'}`} title={text} role="img" aria-label={text} />
 }
 
+const inNetwork = (p: Port, id: string) => p.untagged === id || p.tagged.includes(id)
+
 function Jack({ port, device, lab }: { port: Port; device: Device; lab: Lab }) {
+  const lit = useStore((s) => s.lit)
   const color = port.mode === 'trunk' ? TRUNK : lab.networks.find((n) => n.id === port.untagged)?.color
   const link = linkAt(lab, { device: device.id, port: port.id })
   const names = [port.untagged, ...port.tagged].map((id) => lab.networks.find((n) => n.id === id)?.name).filter(Boolean)
   const title = `${port.name} · ${port.type === 'wifi' ? 'Wi-Fi' : speedLabel(port.speed)} · ${port.mode}${port.uplink ? ' · uplink' : ''}${names.length ? ` · ${names.join(', ')}` : ''}`
   return (
-    <div className="port" title={title}>
+    <div className={`port ${link ? 'used' : ''} ${lit && !inNetwork(port, lit) ? 'faded' : ''}`} title={title}>
       <Handle id={port.id} type="source" position={Position.Bottom}
-        className={`jack ${port.type} ${link ? 'used' : ''}`} style={color ? { borderColor: color, background: link ? `${color}88` : `${color}22` } : undefined} />
+        className={`jack ${port.type} ${link ? 'used' : ''}`} style={color ? { '--jack': color } as React.CSSProperties : undefined} />
       <span className="tags">
         {port.tagged.slice(0, 5).map((t) => <i key={t} style={{ background: lab.networks.find((n) => n.id === t)?.color }} />)}
       </span>
@@ -124,17 +127,26 @@ function Cable({ id, source, target, sourceX, targetX, data }: EdgeProps<CableTy
     ...(between ? { centerY: (sourceY + targetY) / 2 + shift, offset: 8 } : { offset: 16 + data.lane * 7 }),
   })
   const width = data.width + (selected ? 1.5 : 0)
+  const end = (x: number, y: number, side: Position, name: string) => (
+    <span className="cable-end" style={{ transform: `translate(-50%, -50%) translate(${x}px, ${y + (side === Position.Top ? -13 : 13)}px)` }}>{name}</span>
+  )
   return (
-    <>
+    <g opacity={data.faded ? 0.16 : 1}>
+      {data.ends && !data.faded && (
+        <EdgeLabelRenderer>
+          {end(sourceX, sourceY, sourcePosition, data.ends[0])}
+          {end(targetX, targetY, targetPosition, data.ends[1])}
+        </EdgeLabelRenderer>
+      )}
       {selected && <path d={path} fill="none" stroke="#f2b04b" strokeOpacity={0.35} strokeWidth={width + 8} />}
       <BaseEdge path={path} interactionWidth={18} style={{ stroke: data.color, strokeWidth: width, strokeDasharray: data.wifi ? '2 7' : undefined, strokeLinecap: 'round' }} />
       {data.trunk && <path d={path} fill="none" stroke="#11151b" strokeWidth={width / 3} pointerEvents="none" />}
-      {(data.label || data.lacp) && (
+      {(data.label || data.lacp) && !data.faded && (
         <EdgeLabelRenderer>
           <span className="cable-label" style={{ transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)` }}>{[data.lacp && 'LACP', data.label].filter(Boolean).join(' · ')}</span>
         </EdgeLabelRenderer>
       )}
-    </>
+    </g>
   )
 }
 
@@ -148,7 +160,11 @@ function toNodes(lab: Lab, old: DeviceNodeType[]): DeviceNodeType[] {
   }))
 }
 
-function toEdges(lab: Lab): CableType[] {
+/** `at` is the device or cable being pointed at: its cables stand out and name their ports. */
+function toEdges(lab: Lab, at: string | undefined, lit: string | null): CableType[] {
+  const touches = (l: Lab['links'][number]) => at === l.id || at === l.a.device || at === l.b.device
+  const some = lab.links.some(touches)
+  const isSwitch = (id: string) => lab.devices.find((d) => d.id === id)!.kind === 'switch'
   return lab.links.map((l) => {
     const a = findPort(lab, l.a)!
     const b = findPort(lab, l.b)!
@@ -161,6 +177,9 @@ function toEdges(lab: Lab): CableType[] {
       id: l.id, type: 'cable', source: l.a.device, sourceHandle: l.a.port, target: l.b.device, targetHandle: l.b.port,
       data: {
         color: trunk ? TRUNK : net?.color ?? NEUTRAL, wifi, trunk, lane, label: l.label, lacp: l.lacp,
+        faded: lit ? !inNetwork(a, lit) && !inNetwork(b, lit) : some && !touches(l),
+        // Which port of which switch: always worth reading
+        ends: !wifi && (touches(l) || (isSwitch(l.a.device) && isSwitch(l.b.device))) ? [a.name, b.name] : null,
         width: wifi ? 2.5 : (trunk ? 2.5 : 0) + (speed >= 10000 ? 5 : speed >= 2500 ? 3.5 : 2),
       },
     }
@@ -185,7 +204,23 @@ export function Diagram() {
   useEffect(() => {
     setNodes((old) => toNodes(lab, old))
   }, [lab, setNodes])
-  const edges = useMemo(() => toEdges(lab), [lab])
+  const [hover, setHover] = useState<string>()
+  const selectedId = useStore((s) => s.selected?.id)
+  const lit = useStore((s) => s.lit)
+  const goal = useStore((s) => s.goal)
+  const ready = useNodesInitialized()
+  const litNet = lab.networks.find((n) => n.id === lit)
+  const edges = useMemo(() => toEdges(lab, hover ?? selectedId, lit), [lab, hover, selectedId, lit])
+  useEffect(() => {
+    if (!goal || !ready) return
+    // After the first fitView, which would undo it
+    const t = setTimeout(() => {
+      const n = flow.getInternalNode(goal.id)
+      if (n) void flow.setCenter(n.position.x + (n.measured.width ?? 0) / 2, n.position.y + (n.measured.height ?? 0) / 2, { zoom: 1, duration: 400 })
+      useStore.setState({ goal: null })
+    }, 80)
+    return () => clearTimeout(t)
+  }, [goal, flow, ready])
 
   function add(kind: Kind, at?: { x: number; y: number }) {
     const r = canvas.current!.getBoundingClientRect()
@@ -290,7 +325,7 @@ export function Diagram() {
             <KindIcon kind={k} /> <span>{KINDS[k].label}</span>
           </button>
         ))}
-        <p>Click or drag onto the diagram. Drag from one port to another to connect them.</p>
+        <p>Click or drag onto the diagram. Drag from one port to another to connect them. Point at a device to see its cables.</p>
       </aside>
       <div className="canvas" ref={canvas} onDrop={drop} onDragOver={(e) => e.preventDefault()}>
         <div className="canvas-tools">
@@ -299,6 +334,7 @@ export function Diagram() {
           <button onClick={exportJson}><FileDown size={15} aria-hidden /> Save backup</button>
           <button onClick={() => file.current!.click()}><FileUp size={15} aria-hidden /> Open backup</button>
           <input ref={file} type="file" accept=".json,application/json" hidden onChange={(e) => void importJson(e)} />
+          {litNet && <button className="only" onClick={() => useStore.setState({ lit: null })}><i className="swatch" style={{ background: litNet.color }} /> Only {netLabel(litNet)} <X size={14} aria-label="Show everything" /></button>}
         </div>
         {!lab.devices.length && (
           <div className="empty">
@@ -312,7 +348,9 @@ export function Diagram() {
           onNodeDragStop={moved} onSelectionDragStop={(e, ns) => moved(e, null, ns)}
           onConnect={connect} connectionMode={ConnectionMode.Loose} connectionRadius={14}
           onNodeClick={(_, n) => select({ type: 'device', id: n.id })} onEdgeClick={(_, e) => select({ type: 'link', id: e.id })}
-          onPaneClick={() => select(null)} deleteKeyCode={null} minZoom={0.15} maxZoom={2.5} fitView fitViewOptions={{ padding: 0.15, maxZoom: 1.1 }}
+          onNodeMouseEnter={(_, n) => setHover(n.id)} onNodeMouseLeave={() => setHover(undefined)}
+          onEdgeMouseEnter={(_, e) => setHover(e.id)} onEdgeMouseLeave={() => setHover(undefined)}
+          onPaneClick={() => { select(null); useStore.setState({ lit: null }) }} deleteKeyCode={null} minZoom={0.15} maxZoom={2.5} fitView fitViewOptions={{ padding: 0.15, maxZoom: 1.1 }}
           colorMode="dark">
           <Background gap={24} size={1} color="#2a323d" />
           <Controls showInteractive={false} />

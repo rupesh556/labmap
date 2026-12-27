@@ -1,4 +1,4 @@
-import { ChevronDown, ExternalLink, Plus, Trash2, X } from 'lucide-react'
+import { ChevronDown, ExternalLink, Eye, Plus, Trash2, X } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { KindIcon } from './icons'
 import {
@@ -182,13 +182,18 @@ function Ports({ d, lab }: { d: Device; lab: Lab }) {
         ports.push(newPort(String(n)))
       }
     })
+    setAll(true)
   }
 
+  // A switch has dozens of free ports; the interesting ones come first
+  const busy = d.ports.filter((p) => p.uplink || p.mode === 'trunk' || linkAt(lab, { device: d.id, port: p.id }))
+  const [all, setAll] = useState(d.ports.length <= 12)
+  const shown = all ? d.ports : busy
   return (
     <section>
       <h3>Ports <small>{d.ports.length}</small></h3>
       <button onClick={() => setView('ports')}>Open port table</button>
-      {d.ports.map((p) => {
+      {shown.map((p) => {
         const end = { device: d.id, port: p.id }
         const link = linkAt(lab, end)
         const far = link && (link.a.device === d.id ? link.b : link.a)
@@ -249,10 +254,11 @@ function Ports({ d, lab }: { d: Device; lab: Lab }) {
           </div>
         )
       })}
-      <div className="row">
+      {!all && <button onClick={() => setAll(true)}>Show {d.ports.length - busy.length} free ports</button>}
+      {!sync && <div className="row">
         <input type="number" min={1} max={48} value={count} aria-label="How many ports to add" onChange={(e) => setCount(Math.max(1, Math.min(48, Number(e.target.value) || 1)))} />
         <button onClick={addPorts}><Plus size={14} aria-hidden /> Add {count === 1 ? 'port' : 'ports'}</button>
-      </div>
+      </div>}
     </section>
   )
 }
@@ -287,30 +293,45 @@ function LinkPanel({ link, lab }: { link: Link; lab: Lab }) {
 }
 
 function Networks({ lab }: { lab: Lab }) {
-  const { change } = useStore.getState()
+  const { change, toggleLit } = useStore.getState()
+  const lit = useStore((s) => s.lit)
+  const [open, setOpen] = useState<string | null>(null)
   const edit = (id: string, f: (n: Network) => void) => change((l) => f(l.networks.find((x) => x.id === id)!))
-  const add = () => change((l) => { addNetwork(l, l.networks.length ? `Network ${l.networks.length + 1}` : 'LAN', null) })
+  const add = () => change((l) => { setOpen(addNetwork(l, l.networks.length ? `Network ${l.networks.length + 1}` : 'LAN', null).id) })
   return (
     <>
       <h2>Networks</h2>
-      <p className="hint">Networks and VLANs give ports, cables and cards their colour. Select a device to edit it.</p>
-      {lab.networks.map((n) => (
-        <div key={n.id} className="network">
-          <div className="row">
-            <label className="field color"><span>Colour</span>
-              <ColorInput value={n.color} onCommit={(v) => edit(n.id, (x) => { x.color = v })} />
-            </label>
-            <Field label="Name" value={n.name} max={100} check={needed} onCommit={(v) => edit(n.id, (x) => { x.name = v })} />
+      <p className="hint">Each network gives its ports and cables a colour. The eye shows only that one.</p>
+      <div className="networks-list">
+        {lab.networks.map((n) => (
+          <div key={n.id} className={`network ${lit === n.id ? 'lit' : ''}`}>
+            <div className="network-head">
+              <button className="line" aria-expanded={open === n.id} onClick={() => setOpen(open === n.id ? null : n.id)}>
+                <i className="swatch" style={{ background: n.color }} /> <b>{n.name}</b>
+                <span>{[n.vlan && `VLAN ${n.vlan}`, n.subnet].filter(Boolean).join(' · ')}</span> <ChevronDown size={14} aria-hidden />
+              </button>
+              <button className="icon" aria-pressed={lit === n.id} aria-label={`Show only ${n.name}`} title={`Show only ${n.name}`} onClick={() => toggleLit(n.id)}><Eye size={15} /></button>
+            </div>
+            {open === n.id && (
+              <div className="network-form">
+                <div className="row">
+                  <label className="field color"><span>Colour</span>
+                    <ColorInput value={n.color} onCommit={(v) => edit(n.id, (x) => { x.color = v })} />
+                  </label>
+                  <Field label="Name" value={n.name} max={100} check={needed} onCommit={(v) => edit(n.id, (x) => { x.name = v })} />
+                </div>
+                <div className="row">
+                  <Field label="VLAN" mono value={n.vlan?.toString() ?? ''} placeholder="none"
+                    check={(v) => (!v || (/^\d+$/.test(v) && Number(v) >= 1 && Number(v) <= 4094) ? null : '1 to 4094')}
+                    onCommit={(v) => edit(n.id, (x) => { x.vlan = v ? Number(v) : null })} />
+                  <Field label="Subnet" mono value={n.subnet} placeholder="192.168.1.0/24" check={optional(isSubnet, 'Such as 192.168.1.0/24')} onCommit={(v) => edit(n.id, (x) => { x.subnet = v })} />
+                </div>
+                <button className="danger" onClick={() => change((l) => removeNetwork(l, n.id))}><Trash2 size={14} aria-hidden /> Delete network</button>
+              </div>
+            )}
           </div>
-          <div className="row">
-            <Field label="VLAN" mono value={n.vlan?.toString() ?? ''} placeholder="none"
-              check={(v) => (!v || (/^\d+$/.test(v) && Number(v) >= 1 && Number(v) <= 4094) ? null : '1 to 4094')}
-              onCommit={(v) => edit(n.id, (x) => { x.vlan = v ? Number(v) : null })} />
-            <Field label="Subnet" mono value={n.subnet} placeholder="192.168.1.0/24" check={optional(isSubnet, 'Such as 192.168.1.0/24')} onCommit={(v) => edit(n.id, (x) => { x.subnet = v })} />
-            <button className="icon" aria-label={`Delete network ${n.name}`} title="Delete network" onClick={() => change((l) => removeNetwork(l, n.id))}><Trash2 size={15} /></button>
-          </div>
-        </div>
-      ))}
+        ))}
+      </div>
       <button onClick={add}><Plus size={14} aria-hidden /> Add network</button>
     </>
   )

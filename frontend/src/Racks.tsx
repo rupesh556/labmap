@@ -1,9 +1,9 @@
-import { ArrowUp, Plus, Trash2 } from 'lucide-react'
+import { Plus, Trash2 } from 'lucide-react'
 import { useEffect, useState, type DragEvent } from 'react'
 import { StatusDot } from './Diagram'
 import { KindIcon } from './icons'
 import { freeUnit, rackRefusal, removeRack, uid, type Device, type Lab, type Rack } from './model'
-import { portRows } from './Ports'
+import { MiniPorts } from './Ports'
 import { useStore } from './store'
 
 const DRAG = 'application/labmap-device'
@@ -102,18 +102,5 @@ function RackFrame({ rack, lab, selected, onDrop }: { rack: Rack; lab: Lab; sele
         })}
       </div>
     </section>
-  )
-}
-
-function MiniPorts({ d, lab }: { d: Device; lab: Lab }) {
-  const { copper, sfp, two } = portRows(d)
-  return (
-    <span className={`mini ${two ? 'two' : ''}`} aria-hidden>
-      {[...copper, ...sfp].map((p) => (
-        <i key={p.id} className={p.mode} style={{ '--net': lab.networks.find((n) => n.id === p.untagged)?.color ?? '#566375' } as React.CSSProperties}>
-          {p.uplink && <ArrowUp size={7} strokeWidth={4} />}
-        </i>
-      ))}
-    </span>
   )
 }

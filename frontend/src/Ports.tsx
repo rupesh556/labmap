@@ -1,8 +1,9 @@
-import { ArrowUp, Cable, ChevronDown, Plus, RefreshCw, Unplug } from 'lucide-react'
+import { ArrowUp, ChevronDown, Pencil, Plus, RefreshCw, Unplug, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { api, type Seen, type Sync } from './api'
+import { KindIcon } from './icons'
 import {
-  addNetwork, cablesLost, findPort, linkAt, netLabel, pickPorts, portRanges, setMode, setTagged, setUntagged, setWiredPorts,
+  addNetwork, cablesLost, findPort, KINDS, linkAt, netLabel, pickPorts, portRanges, setMode, setTagged, setUntagged, setWiredPorts,
   speedLabel, SPEEDS, type Device, type End, type Lab, type Network, type Port, type PortMode, type PortPlan,
 } from './model'
 import { isSynced, useStore } from './store'
@@ -13,43 +14,147 @@ export function portRows(d: Device): { copper: Port[]; sfp: Port[]; two: boolean
   return { copper, sfp: d.ports.filter((p) => p.type === 'sfp'), two: copper.length > 12 }
 }
 
-export function PortsView() {
-  const { lab, selected, select, syncs } = useStore()
-  const withPorts = lab.devices.filter((d) => !d.parent && (d.kind === 'switch' || d.ports.some((p) => p.type !== 'wifi')))
-  const ordered = [...withPorts].sort((a, b) => Number(b.kind === 'switch') - Number(a.kind === 'switch'))
-  const device = withPorts.find((d) => d.id === selected?.id) ?? ordered[0]
+export function MiniPorts({ d, lab }: { d: Device; lab: Lab }) {
+  const { copper, sfp, two } = portRows(d)
+  return (
+    <span className={`mini ${two ? 'two' : ''}`} aria-hidden>
+      {[...copper, ...sfp].map((p) => (
+        <i key={p.id} className={`${p.mode} ${linkAt(lab, { device: d.id, port: p.id }) ? 'used' : ''}`} style={{ '--net': lab.networks.find((n) => n.id === p.untagged)?.color ?? '#566375' } as React.CSSProperties}>
+          {p.uplink && <ArrowUp size={7} strokeWidth={4} />}
+        </i>
+      ))}
+    </span>
+  )
+}
 
-  if (!device)
+const wired = (d: Device) => d.ports.filter((p) => p.type !== 'wifi')
+const names = (d: Device, f: (p: Port) => boolean) => portRanges(d.ports.filter(f).map((p) => p.name))
+
+export function PortsView() {
+  const { lab, selected, select, syncs, conflicts } = useStore()
+  const withPorts = lab.devices.filter((d) => !d.parent && (d.kind === 'switch' || wired(d).length > 0))
+  const switches = withPorts.filter((d) => d.kind === 'switch')
+  const others = withPorts.filter((d) => d.kind !== 'switch')
+  const chosen = selected?.type === 'device' ? withPorts.find((d) => d.id === selected.id)?.id : undefined
+  // Picking a cable opens it beside the page; the page itself stays where it is
+  const [page, setPage] = useState<string | null>(chosen ?? null)
+  useEffect(() => { if (chosen) setPage(chosen) }, [chosen])
+  const device = withPorts.find((d) => d.id === page) ?? (switches.length > 1 ? undefined : switches[0] ?? others[0])
+
+  // One port needs no list of its own, but the device that is open is always there
+  const listed = others.filter((d) => wired(d).length > 1 || d.id === device?.id)
+  if (!withPorts.length)
     return (
       <main className="page">
         <h1>Ports</h1>
         <p className="hint">Add a switch in the diagram first. Its ports, VLANs, trunks and uplinks are set here.</p>
       </main>
     )
+  const item = (d: Device) => (
+    <button key={d.id} className="rail-item" aria-current={device?.id === d.id ? 'page' : undefined} onClick={() => select({ type: 'device', id: d.id })}>
+      <span className="rail-name"><b>{d.name}</b>{syncs[d.id] ? <i className={`dot ${syncs[d.id].error ? 'down' : 'up'}`} title={syncs[d.id].error || 'Follows the real switch'} /> : null}</span>
+      <small>{[d.model || KINDS[d.kind].label, `${wired(d).length} ${wired(d).length === 1 ? 'port' : 'ports'}`].join(' · ')}</small>
+      {d.kind === 'switch' && <MiniPorts d={d} lab={lab} />}
+    </button>
+  )
   return (
-    <main className="page">
-      <div className="page-head">
-        <h1>Ports</h1>
-        <label className="field device-pick">
-          <span>Device</span>
-          <select value={device.id} onChange={(e) => select({ type: 'device', id: e.target.value })}>
-            {ordered.map((d) => <option key={d.id} value={d.id}>{d.name}{d.ip && ` (${d.ip})`}</option>)}
-          </select>
-        </label>
-      </div>
-      <SwitchCables lab={lab} />
-      <DevicePorts key={device.id} d={device} lab={lab} sync={syncs[device.id]} />
-    </main>
+    <>
+      <nav className="rail" aria-label="Devices with ports">
+        {switches.length > 1 && (
+          <button className="rail-item" aria-current={!device ? 'page' : undefined} onClick={() => { setPage(null); select(null) }}>
+            <span className="rail-name"><b>All switches</b>{conflicts.length > 0 && <em>{conflicts.length}</em>}</span>
+            <small>Cables and VLANs between them</small>
+          </button>
+        )}
+        {switches.map(item)}
+        {listed.length > 0 && <h2>Other devices</h2>}
+        {listed.map(item)}
+      </nav>
+      <main className="page">
+        {device ? <DevicePorts key={device.id} d={device} lab={lab} sync={syncs[device.id]} /> : <Overview switches={switches} lab={lab} />}
+      </main>
+    </>
   )
 }
 
+/** Which switch is connected to which, port by port, and where each VLAN is. */
+function Overview({ switches, lab }: { switches: Device[]; lab: Lab }) {
+  const { select, conflicts } = useStore()
+  const ids = new Set(switches.map((d) => d.id))
+  const cables = lab.links.filter((l) => ids.has(l.a.device) && ids.has(l.b.device))
+  const vlans = lab.networks.filter((n) => switches.some((d) => d.ports.some((p) => p.untagged === n.id || p.tagged.includes(n.id))))
+  const end = (e: End) => {
+    const p = findPort(lab, e)
+    return (
+      <>
+        <button className="text" onClick={() => select({ type: 'device', id: e.device })}>{switches.find((d) => d.id === e.device)?.name}</button>
+        <span className="port-tag">{p?.name}</span>
+      </>
+    )
+  }
+  return (
+    <>
+      <h1>All switches</h1>
+      <section>
+        <h2>Cables between switches</h2>
+        {conflicts.map((c) => <p key={c} className="error" role="alert">{c}. Delete that cable to use the reported one.</p>)}
+        {!cables.length && <p className="hint">No cables yet. Connect two switches in the diagram, or let LabMap follow both real switches and find the cable.</p>}
+        <ul className="runs">
+          {cables.map((l) => {
+            const [a, b] = [findPort(lab, l.a)!, findPort(lab, l.b)!]
+            const carried = lab.networks.filter((n) => [a, b].every((p) => p.untagged === n.id || p.tagged.includes(n.id)))
+            return (
+              <li key={l.id}>
+                <span className="run-end">{end(l.a)}</span>
+                <button className={`run ${a.mode === 'trunk' || b.mode === 'trunk' ? 'trunk' : ''}`} onClick={() => select({ type: 'link', id: l.id })} aria-label="Open this cable" title="Open this cable">
+                  <span>{speedLabel(Math.min(a.speed, b.speed))}{l.lacp && ' LACP'}</span>
+                </button>
+                <span className="run-end">{end(l.b)}</span>
+                <small>{carried.length ? `VLAN ${carried.map((n) => n.vlan ?? n.name).join(', ')}` : 'No shared VLAN'} · {l.auto ? 'found automatically' : 'drawn by hand'}</small>
+              </li>
+            )
+          })}
+        </ul>
+      </section>
+      {vlans.length > 0 && (
+        <section>
+          <h2>VLANs on each switch</h2>
+          <div className="table-wrap">
+            <table className="matrix">
+              <thead><tr><th>VLAN</th>{switches.map((d) => <th key={d.id}>{d.name}</th>)}</tr></thead>
+              <tbody>
+                {vlans.map((n) => (
+                  <tr key={n.id}>
+                    <th scope="row"><i className="swatch" style={{ background: n.color }} /> {netLabel(n)}</th>
+                    {switches.map((d) => {
+                      const [plain, tagged] = [names(d, (p) => p.untagged === n.id), names(d, (p) => p.tagged.includes(n.id))]
+                      return <td key={d.id} className="mono">{plain || (!tagged && '–')}{tagged && <small>tagged {tagged}</small>}</td>
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+    </>
+  )
+}
+
+type Filter = 'all' | 'used' | 'trunk' | 'free'
+
 function DevicePorts({ d, lab, sync }: { d: Device; lab: Lab; sync?: Sync }) {
-  const { change } = useStore.getState()
+  const { change, setView, select } = useStore.getState()
   const [picked, setPicked] = useState<Set<string>>(new Set())
+  const [filter, setFilter] = useState<Filter>('all')
   const last = useRef<string | null>(null)
   const chosen = d.ports.filter((p) => picked.has(p.id))
   const editPorts = (ids: string[], f: (p: Port) => void) =>
     change((l) => { for (const id of ids) { const p = findPort(l, { device: d.id, port: id }); if (p) f(p) } })
+
+  const inUse = (p: Port) => !!linkAt(lab, { device: d.id, port: p.id }) || (p.ifindex !== null && !!(sync?.up[p.ifindex] || sync?.seen[p.ifindex]))
+  const shown: Record<Filter, Port[]> = { all: d.ports, used: d.ports.filter(inUse), trunk: d.ports.filter((p) => p.mode === 'trunk'), free: d.ports.filter((p) => !inUse(p)) }
+  const rows = shown[filter]
 
   function pick(id: string, range: boolean) {
     const next = new Set(picked)
@@ -61,133 +166,176 @@ function DevicePorts({ d, lab, sync }: { d: Device; lab: Lab; sync?: Sync }) {
     setPicked(next)
   }
 
-  const all = d.ports.length > 0 && chosen.length === d.ports.length
+  const all = rows.length > 0 && rows.every((p) => picked.has(p.id))
+  const facts = [d.model, d.ip].filter(Boolean).join(' · ')
   return (
     <>
-      <SwitchLink d={d} sync={sync} />
-      {!sync && <Size d={d} lab={lab} />}
+      <div className="page-head">
+        <div><h1>{d.name}</h1>{facts && <p className="hint">{facts}</p>}</div>
+        <button onClick={() => { select({ type: 'device', id: d.id }); setView('inventory') }}><Pencil size={14} aria-hidden /> Edit device</button>
+      </div>
+      {d.ports.length > 0 && <Front d={d} lab={lab} picked={picked} onPick={pick} sync={sync} />}
+      {(sync || d.kind === 'switch' || d.kind === 'router') && <SwitchLink d={d} sync={sync} />}
+      {!sync && (
+        <details className="more" open={!d.ports.length}>
+          <summary>Number of ports</summary>
+          <Size d={d} lab={lab} />
+        </details>
+      )}
       {d.ports.length > 0 && (
         <>
-          <Front d={d} lab={lab} picked={picked} onPick={pick} up={sync?.up} />
-          <Summary d={d} lab={lab} />
-          <Bulk d={d} lab={lab} chosen={chosen} locked={chosen.some((p) => isSynced(sync, p))} onPicked={(ids) => setPicked(new Set(ids))} editPorts={editPorts} />
-          <div className="table-wrap port-table">
-            <table>
-              <thead>
-                <tr>
-                  <th><input type="checkbox" aria-label="Select all ports" checked={all} onChange={() => setPicked(new Set(all ? [] : d.ports.map((p) => p.id)))} /></th>
-                  <th>Port</th><th>Mode</th><th>VLAN</th><th>Tagged VLANs</th><th>Speed</th><th>Uplink</th><th>Connected to</th>
-                </tr>
-              </thead>
-              <tbody>
-                {d.ports.map((p) => (
-                  <Row key={p.id} p={p} d={d} lab={lab} locked={isSynced(sync, p)} seen={p.ifindex === null ? undefined : sync?.seen[p.ifindex]} picked={picked.has(p.id)} onPick={(shift) => pick(p.id, shift)} edit={(f) => editPorts([p.id], f)} />
+          <Vlans d={d} lab={lab} />
+          <section className="port-list">
+            <h2>Ports</h2>
+            <div className="port-tools">
+              <div className="sizes" role="group" aria-label="Which ports to list">
+                {([['all', 'All'], ['used', 'In use'], ['trunk', 'Trunk'], ['free', 'Free']] as const).map(([id, label]) => (
+                  <button key={id} aria-pressed={filter === id} onClick={() => setFilter(id)}>{label} <small>{shown[id].length}</small></button>
                 ))}
-              </tbody>
-            </table>
-          </div>
+              </div>
+              <PickByName d={d} chosen={chosen} onPicked={(ids) => setPicked(new Set(ids))} />
+            </div>
+            {chosen.length > 0 && <Bulk lab={lab} chosen={chosen} locked={chosen.some((p) => isSynced(sync, p))} onClear={() => setPicked(new Set())} editPorts={editPorts} />}
+            {rows.length === 0 ? <p className="hint">No such ports on this device.</p> : (
+              <div className="table-wrap port-table">
+                <table>
+                  <thead>
+                    <tr>
+                      <th><input type="checkbox" aria-label="Select all listed ports" checked={all} onChange={() => setPicked(new Set(all ? [] : rows.map((p) => p.id)))} /></th>
+                      <th>Port</th><th>Connected to</th><th>Mode</th><th>VLAN</th><th>Tagged VLANs</th><th>Speed</th><th>Uplink</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rows.map((p) => (
+                      <Row key={p.id} p={p} d={d} lab={lab} locked={isSynced(sync, p)} seen={p.ifindex === null ? undefined : sync?.seen[p.ifindex]} up={p.ifindex === null ? undefined : sync?.up[p.ifindex]}
+                        picked={picked.has(p.id)} onPick={(shift) => pick(p.id, shift)} edit={(f) => editPorts([p.id], f)} />
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
         </>
       )}
     </>
   )
 }
 
-function Front({ d, lab, picked, onPick, up }: { d: Device; lab: Lab; picked: Set<string>; onPick: (id: string, range: boolean) => void; up?: Record<string, boolean> }) {
+function Front({ d, lab, picked, onPick, sync }: { d: Device; lab: Lab; picked: Set<string>; onPick: (id: string, range: boolean) => void; sync?: Sync }) {
+  const lit = useStore((s) => s.lit)
+  const [at, setAt] = useState<string | null>(null)
   const { copper, sfp, two } = portRows(d)
+  const shown = d.ports.find((p) => p.id === at)
+  const far = (p: Port) => {
+    const link = linkAt(lab, { device: d.id, port: p.id })
+    const e = link && (link.a.device === d.id ? link.b : link.a)
+    return e && `${lab.devices.find((x) => x.id === e.device)?.name} port ${findPort(lab, e)?.name}`
+  }
+  const live = (p: Port) => (p.ifindex === null ? undefined : sync?.up[p.ifindex])
+  function words(p: Port): string {
+    const net = lab.networks.find((n) => n.id === p.untagged)
+    const tags = lab.networks.filter((n) => p.tagged.includes(n.id)).map((n) => n.vlan ?? n.name)
+    return [
+      p.mode === 'trunk' ? 'Trunk' : 'Access', net && `VLAN ${netLabel(net)}`, tags.length && `tagged ${tags.join(', ')}`, speedLabel(p.speed), p.uplink && 'uplink',
+      live(p) !== undefined && (live(p) ? 'link up' : 'no link'), far(p) ? `connected to ${far(p)}` : 'no cable drawn',
+    ].filter(Boolean).join(' · ')
+  }
   const jack = (p: Port) => {
     const net = lab.networks.find((n) => n.id === p.untagged)
-    const live = p.ifindex === null ? undefined : up?.[p.ifindex]
-    const words = [
-      `Port ${p.name}`, p.mode, net && netLabel(net), p.tagged.length && `${p.tagged.length} tagged`, p.uplink && 'uplink',
-      live !== undefined && (live ? 'link up' : 'no link'),
-    ].filter(Boolean).join(', ')
+    const used = !!far(p) || live(p)
     return (
-      <button key={p.id} className={`front-port ${p.type} ${p.mode}`} aria-pressed={picked.has(p.id)} aria-label={words} title={words}
-        style={{ '--net': net?.color ?? '#566375' } as React.CSSProperties} onClick={(e) => onPick(p.id, e.shiftKey)}>
-        {live !== undefined && <i className={`lamp ${live ? 'on' : ''}`} />}
+      <button key={p.id} className={`front-port ${p.type} ${p.mode} ${used ? 'used' : ''} ${lit && p.untagged !== lit && !p.tagged.includes(lit) ? 'faded' : ''}`}
+        aria-pressed={picked.has(p.id)} aria-label={`Port ${p.name}: ${words(p)}`} style={{ '--net': net?.color ?? '#566375' } as React.CSSProperties}
+        onClick={(e) => onPick(p.id, e.shiftKey)} onMouseEnter={() => setAt(p.id)} onMouseLeave={() => setAt(null)} onFocus={() => setAt(p.id)} onBlur={() => setAt(null)}>
+        {live(p) !== undefined && <i className={`lamp ${live(p) ? 'on' : ''}`} />}
         <span>{p.name}</span>
-        {p.uplink && <ArrowUp size={11} strokeWidth={3} aria-hidden />}
+        {p.uplink && <ArrowUp className="up" size={11} strokeWidth={3} aria-hidden />}
       </button>
     )
   }
   return (
     <section className="front" aria-label={`Front of ${d.name}`}>
-      <div className={`front-ports ${two ? 'two' : ''}`}>{copper.map(jack)}</div>
-      {sfp.length > 0 && <div className={`front-ports sfp ${two && sfp.length > 1 ? 'two' : ''}`}>{sfp.map(jack)}</div>}
-      <p className="front-key">
-        <span><i className="key access" /> Access, in its VLAN's colour</span>
-        <span><i className="key trunk" /> Trunk</span>
-        <span><ArrowUp size={12} strokeWidth={3} aria-hidden /> Uplink</span>
-        {up && <span><i className="lamp on" /> Link up</span>}
-      </p>
-    </section>
-  )
-}
-
-function Summary({ d, lab }: { d: Device; lab: Lab }) {
-  const wired = d.ports.filter((p) => p.type !== 'wifi')
-  const names = (f: (p: Port) => boolean) => portRanges(d.ports.filter(f).map((p) => p.name))
-  const used = lab.networks.filter((n) => d.ports.some((p) => p.untagged === n.id || p.tagged.includes(n.id)))
-  const count = (f: (p: Port) => boolean) => wired.filter(f).length
-  const facts: [string, number][] = [
-    ['Ports', wired.length], ['VLANs', used.length], ['Access', count((p) => p.mode === 'access')], ['Trunk', count((p) => p.mode === 'trunk')],
-    ['Uplink', count((p) => p.uplink)], ['No cable', count((p) => !linkAt(lab, { device: d.id, port: p.id }))],
-  ]
-  return (
-    <section className="summary">
-      <dl>{facts.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
-      {used.length > 0 && (
-        <div className="table-wrap">
-          <table>
-            <thead><tr><th>VLAN</th><th>Untagged ports</th><th>Tagged ports</th></tr></thead>
-            <tbody>
-              {used.map((n) => (
-                <tr key={n.id}>
-                  <td><i className="swatch" style={{ background: n.color }} /> {netLabel(n)}</td>
-                  <td className="mono">{names((p) => p.untagged === n.id) || '–'}</td>
-                  <td className="mono">{names((p) => p.tagged.includes(n.id)) || '–'}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+      <div className="front-scroll">
+        <div className={`front-ports ${two ? 'two' : ''}`}>{copper.map(jack)}</div>
+        {sfp.length > 0 && <div className={`front-ports sfp ${two && sfp.length > 1 ? 'two' : ''}`}>{sfp.map(jack)}</div>}
+      </div>
+      {shown ? <p className="front-key"><span><b className="port-tag">{shown.name}</b> {words(shown)}</span></p> : (
+        <p className="front-key">
+          <span><i className="key" /> Free</span>
+          <span><i className="key used" /> In use, in its VLAN's colour</span>
+          <span><i className="key trunk" /> Trunk</span>
+          <span><ArrowUp className="up" size={12} strokeWidth={3} aria-hidden /> Uplink</span>
+          {sync && <span><i className="lamp on" /> Link up</span>}
+          <span className="front-help">Point at a port for its details. Click to select it, Shift+click for a range.</span>
+        </p>
       )}
     </section>
   )
 }
 
-function Bulk({ d, lab, chosen, locked, onPicked, editPorts }: {
-  d: Device; lab: Lab; chosen: Port[]; locked: boolean; onPicked: (ids: string[]) => void; editPorts: (ids: string[], f: (p: Port) => void) => void
-}) {
+function Vlans({ d, lab }: { d: Device; lab: Lab }) {
+  const { toggleLit } = useStore.getState()
+  const lit = useStore((s) => s.lit)
+  const locked = useStore((s) => !!s.syncs[d.id])
+  const used = lab.networks.filter((n) => d.ports.some((p) => p.untagged === n.id || p.tagged.includes(n.id)))
+  return (
+    <section className="vlans">
+      <h2>VLANs <small className="hint">{used.length}</small></h2>
+      {used.length === 0 && <p className="hint">No port is in a VLAN yet. {lab.networks.length ? 'Select ports below and set one.' : 'Add a VLAN, then select ports below and set it.'}</p>}
+      <div className="vlan-list">
+        {used.map((n) => {
+          const [plain, tagged] = [names(d, (p) => p.untagged === n.id), names(d, (p) => p.tagged.includes(n.id))]
+          return (
+            <button key={n.id} className="vlan" aria-pressed={lit === n.id} title={lit === n.id ? 'Show all ports again' : 'Show its ports on the front'} style={{ '--net': n.color } as React.CSSProperties} onClick={() => toggleLit(n.id)}>
+              <b>{netLabel(n)}</b>
+              {plain && <span className="mono">{plain}</span>}
+              {tagged && <span className="mono"><small>tagged</small> {tagged}</span>}
+            </button>
+          )
+        })}
+        {!locked && <NewVlan />}
+      </div>
+    </section>
+  )
+}
+
+/** Selecting by typing: "1-12, 15". */
+function PickByName({ d, chosen, onPicked }: { d: Device; chosen: Port[]; onPicked: (ids: string[]) => void }) {
   const text = portRanges(chosen.map((p) => p.name))
   const [typed, setTyped] = useState(text)
   const [error, setError] = useState('')
   useEffect(() => { setTyped(text); setError('') }, [text])
-  const apply = (f: (p: Port) => void) => editPorts(chosen.map((p) => p.id), f)
-  const none = !chosen.length
-
   function commit() {
     const r = pickPorts(d.ports, typed)
     if ('unknown' in r) return setError(`No port matches “${r.unknown}”`)
     setError('')
     onPicked(r.ids)
   }
+  return (
+    <label className="pick">
+      <span>Select ports</span>
+      <input className="mono" value={typed} placeholder={`${d.ports[0].name}, or a range`} aria-invalid={!!error} onChange={(e) => setTyped(e.target.value)} onBlur={commit}
+        onKeyDown={(e) => { if (e.key === 'Enter') commit() }} />
+      {error && <small className="error" role="alert">{error}</small>}
+    </label>
+  )
+}
+
+function Bulk({ lab, chosen, locked, onClear, editPorts }: {
+  lab: Lab; chosen: Port[]; locked: boolean; onClear: () => void; editPorts: (ids: string[], f: (p: Port) => void) => void
+}) {
+  const apply = (f: (p: Port) => void) => editPorts(chosen.map((p) => p.id), f)
   /** A menu that does something to the chosen ports and springs back. */
   const menu = (label: string, options: [string, string][], act: (v: string) => void, off = locked) => (
-    <select aria-label={label} value="" disabled={none || off || !options.length} onChange={(e) => act(e.target.value)}>
+    <select aria-label={label} value="" disabled={!options.length} hidden={off} onChange={(e) => act(e.target.value)}>
       <option value="">{label}</option>
       {options.map(([v, t]) => <option key={v} value={v}>{t}</option>)}
     </select>
   )
   const nets = lab.networks.map((n): [string, string] => [n.id, netLabel(n)])
   return (
-    <section className="bulk" aria-label="Change several ports">
-      <label className="field">
-        <span>Ports to change{chosen.length > 0 && ` (${chosen.length} selected)`}</span>
-        <input className="mono" value={typed} placeholder="1-12, 15" aria-invalid={!!error} onChange={(e) => setTyped(e.target.value)} onBlur={commit}
-          onKeyDown={(e) => { if (e.key === 'Enter') commit() }} />
-        {error && <small className="error" role="alert">{error}</small>}
-      </label>
+    <section className="bulk" aria-label="Change the selected ports">
+      <b>{chosen.length} {chosen.length === 1 ? 'port' : 'ports'}</b>
       <div className="bulk-actions">
         {menu('Set mode', [['access', 'Access'], ['trunk', 'Trunk']], (v) => apply((p) => setMode(p, v as PortMode)))}
         {menu('Set VLAN', [['none', 'None'], ...nets], (v) => apply((p) => setUntagged(p, v === 'none' ? null : v)))}
@@ -196,7 +344,8 @@ function Bulk({ d, lab, chosen, locked, onPicked, editPorts }: {
         {menu('Set speed', SPEEDS.map((s): [string, string] => [String(s), speedLabel(s)]), (v) => apply((p) => { p.speed = Number(v) }))}
         {menu('Set uplink', [['yes', 'Uplink'], ['no', 'Not an uplink']], (v) => apply((p) => { p.uplink = v === 'yes' }), false)}
       </div>
-      {!locked && <NewVlan />}
+      {locked && <span className="hint">The real switch decides the rest.</span>}
+      <button className="icon" aria-label="Clear the selection" title="Clear the selection" onClick={onClear}><X size={15} /></button>
     </section>
   )
 }
@@ -230,72 +379,52 @@ function NewVlan() {
 const seenText = ({ count, names, neighbour }: Seen) =>
   neighbour ? `Neighbour: ${neighbour}` : `Seen: ${names.join(', ')}${count > names.length ? ` and ${count - names.length} more` : ''}`
 
-/** Which switch is connected to which, port by port. */
-function SwitchCables({ lab }: { lab: Lab }) {
-  const { select, conflicts } = useStore()
-  const isSwitch = (id: string) => lab.devices.find((d) => d.id === id)?.kind === 'switch'
-  const cables = lab.links.filter((l) => isSwitch(l.a.device) && isSwitch(l.b.device))
-  if (!cables.length && !conflicts.length) return null
-  const end = (e: End) => (
-    <><td><button className="text" onClick={() => select({ type: 'device', id: e.device })}>{lab.devices.find((d) => d.id === e.device)?.name}</button></td>
-      <td className="mono">{findPort(lab, e)?.name}</td></>
-  )
-  return (
-    <section className="switch-cables">
-      <h2>Cables between switches</h2>
-      {conflicts.map((c) => <p key={c} className="error" role="alert">{c}. Delete that cable to use the reported one.</p>)}
-      {cables.length > 0 && (
-        <div className="table-wrap">
-          <table>
-            <thead><tr><th>Switch</th><th>Port</th><th>Switch</th><th>Port</th><th>Found</th></tr></thead>
-            <tbody>{cables.map((l) => <tr key={l.id}>{end(l.a)}{end(l.b)}<td>{l.auto ? 'Automatically' : 'Drawn by hand'}{l.lacp && ', LACP'}</td></tr>)}</tbody>
-          </table>
-        </div>
-      )}
-    </section>
-  )
-}
-
-function Row({ p, d, lab, locked, seen, picked, onPick, edit }: {
-  p: Port; d: Device; lab: Lab; locked: boolean; seen?: Seen; picked: boolean; onPick: (shift: boolean) => void; edit: (f: (p: Port) => void) => void
+function Row({ p, d, lab, locked, seen, up, picked, onPick, edit }: {
+  p: Port; d: Device; lab: Lab; locked: boolean; seen?: Seen; up?: boolean; picked: boolean; onPick: (shift: boolean) => void; edit: (f: (p: Port) => void) => void
 }) {
   const link = linkAt(lab, { device: d.id, port: p.id })
   const far = link && (link.a.device === d.id ? link.b : link.a)
   const peer = far && lab.devices.find((x) => x.id === far.device)
+  const net = lab.networks.find((n) => n.id === p.untagged)
   const [name, setName] = useState(p.name)
   useEffect(() => setName(p.name), [p.name])
   const rename = () => { const v = name.trim(); if (v && v !== p.name) edit((x) => { x.name = v }); else setName(p.name) }
   return (
     <tr className={picked ? 'on' : ''}>
       <td><input type="checkbox" aria-label={`Select port ${p.name}`} checked={picked} onChange={(e) => onPick((e.nativeEvent as MouseEvent).shiftKey)} /></td>
-      <td><input className="mono port-label" aria-label={`Name of port ${p.name}`} maxLength={20} value={name} onChange={(e) => setName(e.target.value)} onBlur={rename} onKeyDown={(e) => { if (e.key === 'Enter') rename() }} /></td>
+      <td><input className="mono port-label quiet" aria-label={`Name of port ${p.name}`} maxLength={20} value={name} onChange={(e) => setName(e.target.value)} onBlur={rename} onKeyDown={(e) => { if (e.key === 'Enter') rename() }} /></td>
       <td>
-        <select aria-label={`Mode of port ${p.name}`} disabled={locked} value={p.mode} onChange={(e) => edit((x) => setMode(x, e.target.value as PortMode))}>
-          <option value="access">Access</option><option value="trunk">Trunk</option>
-        </select>
+        {peer ? <button className="text peer" onClick={() => useStore.getState().select({ type: 'link', id: link!.id })}><KindIcon kind={peer.kind} size={15} /> {peer.name} <span className="port-tag">{findPort(lab, far!)?.name}</span></button>
+          : !seen && <span className="hint">{up ? 'Link up, device unknown' : '–'}</span>}
+        {seen && <small className="seen" title={seenText(seen)}>{seenText(seen)}</small>}
+      </td>
+      <td>
+        {locked ? <span className={`mode ${p.mode}`}>{p.mode === 'trunk' ? 'Trunk' : 'Access'}</span> : (
+          <select className="quiet" aria-label={`Mode of port ${p.name}`} value={p.mode} onChange={(e) => edit((x) => setMode(x, e.target.value as PortMode))}>
+            <option value="access">Access</option><option value="trunk">Trunk</option>
+          </select>
+        )}
       </td>
       <td>
         <span className="with-swatch">
-          <i className="swatch" style={{ background: lab.networks.find((n) => n.id === p.untagged)?.color ?? 'transparent' }} />
-          <select aria-label={`${p.mode === 'trunk' ? 'Native VLAN' : 'VLAN'} of port ${p.name}`} disabled={locked} value={p.untagged ?? ''} onChange={(e) => edit((x) => setUntagged(x, e.target.value || null))}>
-            <option value="">None</option>
-            {lab.networks.map((n) => <option key={n.id} value={n.id}>{netLabel(n)}{p.mode === 'trunk' ? ' (native)' : ''}</option>)}
-          </select>
+          {(net || !locked) && <i className="swatch" style={{ background: net?.color ?? 'transparent' }} />}
+          {locked ? (net ? `${netLabel(net)}${p.mode === 'trunk' ? ' (native)' : ''}` : <span className="hint">–</span>) : (
+            <select className="quiet" aria-label={`${p.mode === 'trunk' ? 'Native VLAN' : 'VLAN'} of port ${p.name}`} value={p.untagged ?? ''} onChange={(e) => edit((x) => setUntagged(x, e.target.value || null))}>
+              <option value="">None</option>
+              {lab.networks.map((n) => <option key={n.id} value={n.id}>{netLabel(n)}{p.mode === 'trunk' ? ' (native)' : ''}</option>)}
+            </select>
+          )}
         </span>
       </td>
       <td>{p.mode === 'trunk' ? <Tagged p={p} networks={lab.networks} locked={locked} edit={edit} /> : <span className="hint">–</span>}</td>
       <td>
-        {p.type === 'wifi' ? <span className="hint">Wi-Fi</span> : (
-          <select className="speed" aria-label={`Speed of port ${p.name}`} disabled={locked} value={p.speed} onChange={(e) => edit((x) => { x.speed = Number(e.target.value) })}>
+        {p.type === 'wifi' ? <span className="hint">Wi-Fi</span> : locked ? speedLabel(p.speed) : (
+          <select className="speed quiet" aria-label={`Speed of port ${p.name}`} value={p.speed} onChange={(e) => edit((x) => { x.speed = Number(e.target.value) })}>
             {SPEEDS.map((s) => <option key={s} value={s}>{speedLabel(s)}</option>)}
           </select>
         )}
       </td>
       <td><input type="checkbox" aria-label={`Port ${p.name} is an uplink`} checked={p.uplink} onChange={(e) => edit((x) => { x.uplink = e.target.checked })} /></td>
-      <td>
-        {peer ? <button className="text" onClick={() => useStore.getState().select({ type: 'link', id: link!.id })}><Cable size={13} aria-hidden /> {peer.name}, {findPort(lab, far!)?.name}</button> : !seen && <span className="hint">No cable</span>}
-        {seen && <small className="seen" title={seenText(seen)}>{seenText(seen)}</small>}
-      </td>
     </tr>
   )
 }

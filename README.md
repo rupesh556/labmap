@@ -11,6 +11,8 @@ A self-hosted map of your homelab: a diagram that knows ports and VLANs, an inve
 - **Cables between switches**: drawn automatically, port to port, and moved when the switches report another port
 - **Racks**: which device is in which unit
 - **VMs and containers** inside the device they run on
+- **See one thing at a time**: point at a device to see its cables and port numbers, or show only one VLAN. Ctrl+K finds any device
+- **All switches at a glance**: which switch is connected to which, port by port, and which ports each VLAN has on every switch
 - **Inventory**: search, sort, and a list of problems (duplicate IPs, wrong subnet, VLAN or trunk mismatch)
 - **Discover**: scans private ranges with ping, TCP and ARP, without root or nmap. Finds the networks of routers further up too
 - **Status**: ping, TCP, HTTP or HTTPS check per device
