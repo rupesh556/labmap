@@ -190,7 +190,7 @@ def test_routes():
 @pytest.fixture
 def pretend_network(monkeypatch):
     """This server in 192.168.2.0/23, a firewall with two VLANs, a router at 10.9.0.1 of the provider, and one forgotten subnet."""
-    alive = {"192.168.2.1", "192.168.2.7", "192.168.77.1", "192.168.20.9", "192.168.50.254"}
+    alive = {"192.168.2.1", "192.168.2.7", "192.168.77.1", "192.168.20.9", "192.168.50.254", "192.168.90.10"}
 
     async def ping(ip, *_):
         return 1.0 if ip in alive else None
@@ -243,6 +243,7 @@ def test_finds_the_subnets_by_itself(client, pretend_network):
         "192.168.50.0/24": ("192.168.50.254", None, True),  # answers at the last address
         "192.168.60.0/24": ("", None, False),
         "192.168.77.0/24": ("192.168.77.1", None, False),
+        "192.168.90.0/24": ("", None, False),  # its router is silent, but a device in it answers
     }
     assert all(s["scanned"] for s in state["subnets"])
     hosts = {h["ip"]: h for h in client.get("/api/discovered").json()}
@@ -258,7 +259,7 @@ def test_a_firewall_that_answers_for_everybody(client, pretend_network, monkeypa
     async def always(*_):
         return 1.0
     monkeypatch.setattr(probe, "ping", always)
-    assert asyncio.run(subnets._try_common_routers([])) == []
+    assert asyncio.run(subnets._try_everywhere([])) == {}
 
 
 def test_large_subnets_are_scanned_where_something_is():

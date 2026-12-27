@@ -1,7 +1,8 @@
 """Finds the subnets of the network by itself, so that nobody has to type them.
 
 Asks, in this order: this server's own network cards and routes, the routers towards the internet, the switches and
-firewalls LabMap follows, and the devices in the diagram. Then it tries the usual router addresses (.1 and .254).
+firewalls LabMap follows, and the devices in the diagram. Then it tries the usual router addresses (.1 and .254),
+and where those are silent, a few addresses that devices often have.
 """
 
 import asyncio
@@ -14,6 +15,9 @@ from pathlib import Path
 
 from . import db, probe, switches
 
+ROUTER_PORTS = (443, 80, 22)
+# Where people put switches, servers, cameras and the first of their DHCP range
+USUAL_HOSTS = (2, 3, 5, 10, 11, 20, 50, 100, 101, 150, 200, 250)
 LARGEST = 1024  # addresses in a subnet that is scanned whole
 # Networks inside this server, such as Docker's
 VIRTUAL = re.compile(r"lo$|docker|br-|veth|virbr|cni|flannel|lxc|lxd|podman")
@@ -64,21 +68,34 @@ def _own_ip(net: IPv4Network) -> str:
     return ip if IPv4Address(ip) in net else ""
 
 
-async def _try_common_routers(known: list[IPv4Network]) -> list[str]:
-    """Routers that answer at .1 or .254 of a network nobody told us about: in 192.168.x.x, and around the known ones."""
+async def _try_everywhere(known: list[IPv4Network]) -> dict[str, str]:
+    """An address that answers in each network nobody told us about, and how it was found: in 192.168.x.x, and around the known ones.
+
+    First the usual router addresses. Many firewalls don't answer on those; then the devices behind them still may.
+    """
     around = {IPv4Network("192.168.0.0/16")} | {IPv4Network(f"{n[0]}/16", strict=False) for n in known if n.prefixlen >= 16}
     limit = asyncio.Semaphore(128)
 
-    async def answers(ip: IPv4Address) -> str:
+    async def router(ip: str) -> str:
         async with limit:
-            return str(ip) if await probe.ping(str(ip), 1) is not None else ""
-    found = []
+            # Twice: one lost ping must not hide a whole VLAN
+            if await probe.ping(ip, 1, 2) is not None or any([await probe.tcp(ip, p) is not None for p in ROUTER_PORTS]):
+                return ip
+        return ""
+
+    async def host(ip: str) -> str:
+        async with limit:
+            return ip if await probe.ping(ip, 1) is not None else ""
+    found = {}
     for block in sorted(around):
         nets = [n for n in block.subnets(new_prefix=24) if not any(n.overlaps(k) for k in known)]
-        got = [ip for ip in await asyncio.gather(*(answers(n[i]) for n in nets for i in (1, 254))) if ip]
-        # Something that answers for every address, such as a firewall in between, tells nothing
-        if len({ip.rpartition(".")[0] for ip in got}) <= 100:
-            found += got
+        for ask, places, how in ((router, (1, 254), "A router answers at {}"), (host, USUAL_HOSTS, "{} answers there")):
+            got = {str(IPv4Network(f"{ip}/24", strict=False)): ip for ip in reversed(await asyncio.gather(*(ask(str(n[i])) for n in nets for i in places))) if ip}
+            # Something that answers for every address, such as a firewall in between, tells nothing
+            if len(got) > 100:
+                break
+            found |= {ip: how.format(ip) for ip in got.values()}
+            nets = [n for n in nets if str(n) not in got]
     return found
 
 
@@ -135,8 +152,8 @@ async def find() -> list[dict]:
             add(around(d["ip"]), f"{d['name']} is in it", d["ip"] if d["kind"] == "router" and d["ip"].endswith((".1", ".254")) else "", False)
         for ip in d.get("addresses", []):
             add(around(ip), f"{d['name']} is its gateway", ip, False)
-    for ip in await _try_common_routers(list(found)):
-        add(around(ip), f"A router answers at {ip}", ip, False)
+    for ip, how in (await _try_everywhere(list(found))).items():
+        add(around(ip), how, ip if ip.endswith((".1", ".254")) else "", False)
     async def gateway(net: IPv4Network, subnet: dict) -> None:
         own = await asyncio.to_thread(_own_ip, net)
         ends = [str(net[1]), str(net[-2])]

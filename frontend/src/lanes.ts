@@ -48,7 +48,7 @@ export function lanes(lab: Lab, subnets: Subnet[]): Lane[] {
   const out: Lane[] = [], taken = new Set<string>()
   for (const net of lab.networks) {
     const mine = subnets.filter((s) => s.cidr === net.subnet || (net.vlan !== null && s.vlan === net.vlan))
-    if (!mine.length && !net.subnet && !net.source && !lab.devices.some((d) => d.ports.some((p) => carries(p, net.id)))) continue
+    if (net.vlan === null && !mine.length && !net.subnet && !net.source && !lab.devices.some((d) => d.ports.some((p) => carries(p, net.id)))) continue
     mine.forEach((s) => taken.add(s.cidr))
     out.push(make(net.id, net, net.vlan, net.name, mine))
   }

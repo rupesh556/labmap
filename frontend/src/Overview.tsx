@@ -53,6 +53,8 @@ export function Overview() {
   const lone = tree.roots.filter((n) => !n.children.length && n.kind !== 'internet')
   const mapped = survey.at !== null || subnets.length > 0 || lab.devices.length > 0
   const wall = mainWall(lab)
+  // Only the firewall itself knows all its VLANs
+  const told = lab.devices.some((d) => d.kind === 'router' && syncs[d.id]?.following && !survey.vlans.silent.includes(d.name))
   const stray = strayGateways(lab, wall)
   const at = lab.devices.find((d) => d.id === picked)
   const mismatches = survey.vlans.found.filter((f) => f.bad).length
@@ -125,6 +127,7 @@ export function Overview() {
                 {at && <button className="icon" aria-label="Close" onClick={() => setPicked(null)}><X size={16} /></button>}
               </div>
               <VlanList all={all} on={at?.id} />
+              {!told && <p className="hint">Is one missing? LabMap found these by trying addresses, so a VLAN where nothing answers this server stays hidden. For the full list, let LabMap read the firewall over SNMP with <b>Map again</b>, or add it under <b>Edit VLANs</b>.</p>}
             </section>
           )}
 
