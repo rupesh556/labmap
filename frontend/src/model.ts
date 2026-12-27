@@ -290,6 +290,15 @@ export function inSubnet(ip: string, subnet: string): boolean {
   return Math.floor(ipNumber(ip) / size) === Math.floor(ipNumber(base) / size)
 }
 
+/** The first and last address devices can have in it. */
+export function subnetRange(subnet: string): string {
+  const [base, bits] = subnet.split('/')
+  const size = 2 ** (32 - Number(bits))
+  const first = Math.floor(ipNumber(base) / size) * size
+  const text = (n: number) => [24, 16, 8, 0].map((s) => Math.floor(n / 2 ** s) % 256).join('.')
+  return size < 4 ? text(first) : `${text(first + 1)} – ${text(first + size - 2)}`
+}
+
 /** The network a device belongs to: by its address, else by the first port that is in one. */
 export function networkOf(lab: Lab, d: Device): Network | undefined {
   const byIp = d.ip ? lab.networks.find((n) => n.subnet && inSubnet(d.ip, n.subnet)) : undefined

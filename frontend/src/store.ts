@@ -4,7 +4,7 @@ import { normalize, removeDevice, type Lab, type Port } from './model'
 
 export type Selection = { type: 'device' | 'link'; id: string } | null
 export type SaveState = 'saved' | 'saving' | 'error' | 'conflict'
-export type View = 'diagram' | 'flow' | 'ports' | 'racks' | 'inventory' | 'discover'
+export type View = 'overview' | 'diagram' | 'flow' | 'ports' | 'racks' | 'inventory' | 'discover'
 
 interface Store {
   lab: Lab
@@ -90,7 +90,7 @@ export const useStore = create<Store>((set, get) => {
   }
   return {
     lab: { networks: [], devices: [], links: [], racks: [], pairs: [] },
-    rev: 0, past: [], future: [], save: 'saved', saveError: '', statuses: {}, pairs: {}, check: null, syncs: {}, conflicts: [], selected: null, view: 'diagram', lit: null, goal: null, theme: 'dark', toast: '',
+    rev: 0, past: [], future: [], save: 'saved', saveError: '', statuses: {}, pairs: {}, check: null, syncs: {}, conflicts: [], selected: null, view: 'overview', lit: null, goal: null, theme: 'dark', toast: '',
     load: async () => {
       const { rev, doc } = await api.getLab()
       clearTimeout(timer)

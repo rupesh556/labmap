@@ -4,6 +4,9 @@ A self-hosted map of your homelab: a diagram that knows ports and VLANs, an inve
 
 ## What it does
 
+- **Overview**: press **Map my network** and LabMap finds the subnets, devices, switches, firewalls, VLANs and cables by itself. Shows them in layers
+  (internet, firewall, core, access, LANs) with the data on each cable, and the way from the internet down to every device, port by port.
+  VLANs and ports need the SNMP community of your switches
 - **Diagram**: add devices, drag cables from port to port, ports drawn like the real sockets, undo/redo, automatic arranging, PNG export, JSON backup
 - **Ports and VLANs**: every switch port with its mode (access or trunk), VLAN, tagged VLANs, speed, uplink mark and what is connected to it.
   Change many ports at once ("1-12, 15"), and see per VLAN which ports are in it. Cables take the network's colour, get thicker with speed, and trunks are drawn double
@@ -18,7 +21,7 @@ A self-hosted map of your homelab: a diagram that knows ports and VLANs, an inve
 - **See one thing at a time**: point at a device to see its cables and port numbers, or show only one VLAN. Ctrl+K finds any device
 - **All switches at a glance**: which switch is connected to which, port by port, and which ports each VLAN has on every switch
 - **Inventory**: search, sort, and a list of problems (duplicate IPs, wrong subnet, VLAN or trunk mismatch)
-- **Discover**: scans private ranges with ping, TCP and ARP, without root or nmap. Finds the networks of routers further up too
+- **Discover**: scans private ranges with ping, TCP and ARP, without root or nmap. Finds the subnets by itself too
 - **Failover pairs**: for two firewalls of which one takes over, shows which one is working now, says when the other takes over, and keeps the history
 - **Status**: ping, TCP, HTTP or HTTPS check per device
 - **Login**: one password, chosen on the first visit
@@ -92,12 +95,14 @@ For live reload, run the backend as above and `npm run dev` in `frontend/`.
 | `backend/app/models.py` | The lab document and its rules |
 | `backend/app/db.py` | SQLite; the lab is one JSON document with a revision number |
 | `backend/app/scanner.py`, `checker.py`, `probe.py` | Scan, status checks, and the probes both use |
+| `backend/app/subnets.py`, `survey.py` | Finding the subnets, and mapping the whole network in one go |
 | `backend/app/pairs.py` | Which device of a failover pair is working |
 | `backend/app/check.py` | One look at everything, and what changed |
 | `backend/app/snmp.py`, `switches.py`, `cables.py` | SNMP reader, following switches, and finding the cables between them |
 | `frontend/src/model.ts` | The same rules in the browser, and the problem finder |
 | `frontend/src/store.ts` | State, undo/redo, autosave |
 | `frontend/src/graph.ts`, `hologram.ts`, `Flow.tsx` | The way data takes, the 3D drawing, and the page around it |
+| `frontend/src/Overview.tsx`, `Infra.tsx` | The overview, and the network in layers |
 | `frontend/src/Diagram.tsx`, `Ports.tsx`, `Racks.tsx`, `Panel.tsx`, `Inventory.tsx`, `Discover.tsx` | The views |
 
 ## Settings
@@ -111,9 +116,11 @@ For live reload, run the backend as above and `npm run dev` in `frontend/`.
 
 ## Limits
 
-- A scan only sees devices that are awake and reachable. Behind several routers, tick the other networks under Discover;
-  devices behind a router *further down* can't be reached, so run LabMap there. Guest Wi-Fi usually hides devices from each other.
-- Opening Discover sends four pings towards 1.1.1.1 to find the routers on the way.
+- A scan only sees devices that are awake and reachable. Devices behind a router *further down* can't be reached, so run LabMap there. Guest Wi-Fi usually hides devices from each other.
+- Finding the subnets sends four pings towards 1.1.1.1, and one to the .1 and .254 address of every 192.168.x network and of the networks near the known ones.
+  A subnet whose router doesn't answer there, and that no followed switch or firewall tells of, isn't found: enter its range under Discover.
+- Of a subnet with more than 1024 addresses, only the parts where something is known to be are scanned.
+- SNMP v2c sends the community unencrypted. **Map my network** sends it to the devices found, except phones, PCs, printers, storage and cameras.
 - Makers' names come from the `ieee-data` package (`/usr/share/ieee-data/oui.csv`), when it is installed.
 - IPv4 only. MAC addresses are found only for devices in the same network segment.
 - There is no HTTPS built in; put a reverse proxy in front before using it outside your own network.

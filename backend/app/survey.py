@@ -12,7 +12,7 @@ import re
 import secrets
 import time
 
-from . import check, db, scanner, snmp, subnets, switches
+from . import check, db, identify, scanner, snmp, subnets, switches
 from .models import Device, Lab, Port
 
 SYSTEM = (1, 3, 6, 1, 2, 1, 1)
@@ -190,8 +190,11 @@ def _place(doc: dict, new: set[str]) -> None:
     placed = {i for row in rows.values() for i in row}
     rows.setdefault(max(rows, default=0) + 1, []).extend(sorted(new & device.keys() - placed))
     for n, depth in enumerate(sorted(rows)):
-        for k, i in enumerate(rows[depth]):
-            device[i] |= {"x": left + k * 800, "y": top + n * 260}
+        x = left
+        for i in rows[depth]:
+            device[i] |= {"x": x, "y": top + n * 400}
+            # A switch is as wide as its ports
+            x += max(420, len(device[i]["ports"]) * 27 + 200)
 
 
 def _by_ip(doc: dict) -> dict[str, dict]:
@@ -325,24 +328,34 @@ def tree(doc: dict) -> dict:
 async def _run(communities: list[str]) -> None:
     began = time.time()
     try:
-        progress["step"] = "scan"
-        scanner.start()
-        await scanner._task
-        if scanner.state["error"]:
-            progress["error"] = scanner.state["error"]
-            return
-        progress["step"] = "ask"
         communities = list(dict.fromkeys([*communities, *(await asyncio.to_thread(db.switch_communities)).values()]))
-        gear = await _gear(communities, began)
-        hops = subnets.hops()
-        new = await asyncio.to_thread(enter, gear, hops)
-        progress["step"] = "read"
-        while check.running:
-            await asyncio.sleep(0.5)
-        await check.check()
-        await asyncio.to_thread(connect, new, hops)
-        # The firewalls told their subnets, and the switches the VLANs
-        await asyncio.to_thread(_finish, began, gear, bool(communities))
+        new: set[str] = set()
+        ranges = ""  # all there is
+        for _ in range(3):
+            progress["step"] = "scan"
+            scanner.start(ranges)
+            await scanner._task
+            if scanner.state["error"]:
+                progress["error"] = scanner.state["error"]
+                return
+            progress["step"] = "ask"
+            gear = await _gear(communities, began)
+            hops = subnets.hops()
+            new |= await asyncio.to_thread(enter, gear, hops)
+            progress["step"] = "read"
+            while check.running:
+                await asyncio.sleep(0.5)
+            await check.check()
+            await asyncio.to_thread(connect, new, hops)
+            await asyncio.to_thread(_finish, began, gear, bool(communities))
+            # The firewalls may have told of subnets nobody knew: there can be more switches in those
+            ranges, room = "", scanner.MAX_ADDRESSES
+            for s in subnets.stored():
+                size = subnets.IPv4Network(s["cidr"]).num_addresses
+                if s["scanned"] is None and s["sure"] and size <= min(room, subnets.LARGEST):
+                    ranges, room = f"{ranges} {s['cidr']}", room - size
+            if not ranges:
+                break
     except asyncio.CancelledError:
         progress["error"] = "Stopped"
         raise
@@ -354,6 +367,8 @@ async def _run(communities: list[str]) -> None:
 
 
 def _finish(began: float, gear: list[dict], asked: bool) -> None:
+    # Devices in other subnets than this server's: only the firewall knows their MAC addresses
+    db.fill_macs({ip: (mac, identify.maker(mac)) for ip, mac in subnets.arp().items()})
     found = subnets.stored()
     subnets.told(found)
     subnets.add_vlans(found)

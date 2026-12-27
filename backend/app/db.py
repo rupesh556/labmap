@@ -170,6 +170,17 @@ def upsert_discovered(host: dict) -> None:
             )
 
 
+def fill_macs(known: dict[str, tuple[str, str]]) -> None:
+    """Adds MAC address and maker, by IP, to devices that were found without."""
+    with connect() as con:
+        taken = {r["mac"] for r in con.execute("SELECT mac FROM discovered")}
+        for r in con.execute("SELECT id, ip FROM discovered WHERE mac = ''").fetchall():
+            mac, maker = known.get(r["ip"], ("", ""))
+            if mac and mac not in taken:
+                taken.add(mac)
+                con.execute("UPDATE discovered SET mac = ?, maker = ? WHERE id = ?", (mac, maker, r["id"]))
+
+
 def list_discovered() -> list[dict]:
     with connect() as con:
         rows = con.execute("SELECT * FROM discovered").fetchall()

@@ -75,7 +75,7 @@ input::placeholder { color: var(--neutral); }
 .gate-card h2 { font-size: 28px; }
 .gate-card p:not(.error) { color: var(--muted); }
 .gate-card input, .gate-card button { min-height: 44px; font-size: 16px; }
-@media (max-width: 1380px) { .tab span { display: none; } }
+@media (max-width: 1540px) { .tab span { display: none; } }
 @media (max-width: 1000px) { .check-network > button span { display: none; } }
 @media (max-width: 860px) {
   .gate { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
@@ -150,10 +150,50 @@ tbody tr[class]:hover, tbody tr.on { background: var(--surface); }
 .actions button + button { margin-left: 12px; color: var(--muted); }
 .scan { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: end; }
 .scan .field { flex: 0 1 380px; }
-.networks { flex-basis: 100%; }
 .scan .hint { flex-basis: 100%; }
 .progress { display: flex; align-items: center; gap: 12px; color: var(--muted); }
 progress { accent-color: var(--accent); width: 240px; }
+.survey { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 12px; padding: 16px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
+section.survey { align-items: center; }
+.survey .field { flex: 0 1 340px; }
+form.survey .hint { flex-basis: 100%; max-width: 90ch; }
+.survey > div { flex: 1 1 260px; }
+.note { padding: 10px 14px; background: var(--warn); border: 1px solid var(--warn-line); border-radius: 8px; overflow-wrap: anywhere; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; margin: 0; }
+.tiles div { display: flex; flex-direction: column-reverse; padding: 12px 16px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
+.tiles dt { color: var(--muted); font-size: 13px; }
+.tiles dd { margin: 0; font-size: 28px; font-weight: 600; line-height: 1.2; }
+.overview td:first-child, .overview td .swatch { white-space: nowrap; }
+.tally { white-space: nowrap; }
+/* The network in layers */
+.infra { margin-top: 12px; overflow-x: auto; }
+.infra svg { display: block; margin: 0 auto; }
+.infra-band { fill: var(--surface); }
+.infra-tier { fill: var(--muted); font-size: 13px; font-weight: 600; }
+.infra-cable { stroke: var(--edge); }
+.infra-data { stroke-width: 2; stroke-dasharray: 5 9; animation: infra-flow 1.5s linear infinite; }
+.infra-data.up { animation-direction: reverse; }
+@keyframes infra-flow { from { stroke-dashoffset: 14; } to { stroke-dashoffset: 0; } }
+@media (prefers-reduced-motion: reduce) { .infra-data { animation: none; } }
+.infra-label { fill: var(--bg); stroke: var(--line); }
+.infra-speed { fill: var(--text); font-size: 11.5px; }
+.infra-box, .infra-zone[role] { cursor: pointer; }
+.infra-box rect, .infra-zone rect { fill: var(--raised); stroke: var(--edge); }
+.infra-box:hover rect, .infra-zone[role]:hover rect:first-of-type { fill: var(--hover); }
+.infra-box.router rect { stroke: var(--accent); }
+.infra-name { fill: var(--text); font-size: 13px; font-weight: 600; }
+.infra-note { fill: var(--muted); font-size: 12px; }
+/* The way from the internet to every device */
+.way { margin-top: 12px; overflow-x: auto; }
+.way ul { margin-left: 13px; padding-left: 16px; border-left: 1px solid var(--edge); }
+.way-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 9px; padding: 5px 4px; }
+summary.way-line { cursor: pointer; list-style: none; }
+summary.way-line::-webkit-details-marker { display: none; }
+summary.way-line::before { content: ''; width: 0; height: 0; border: 5px solid transparent; border-left-color: var(--muted); margin-right: -4px; }
+details[open] > summary.way-line::before { transform: rotate(90deg); margin: 4px -1px 0 -3px; }
+summary.way-line button { font-weight: 600; }
+.way-port { padding: 1px 7px; border: 1px solid var(--edge); border-radius: 4px; font: 12px 'Fira Code', ui-monospace, monospace; }
+.way-vlan { padding: 1px 7px; font-size: 12px; background: var(--raised); border-radius: 4px; }
 .list-tools { display: flex; gap: 16px; align-items: center; min-height: 34px; }
 
 /* A device in the diagram: a tab with its name on a card with its details and ports */

@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
 import { webcrypto } from 'node:crypto'
 import { test } from 'node:test'
-import type { PairState, Sync } from './api'
+import type { Host, PairState, Subnet, Sync, TreeNode } from './api'
+import { layers } from './Infra'
 import { buildGraph, route, waiting } from './graph'
 import {
   cablesLost, freeUnit, inSubnet, isIp, isSubnet, linkRefusal, newDevice, normalize, pairOf, parallelCables, pickPorts, portRanges, problems, rackRefusal,
-  removeDevice, removeNetwork, removeRack, setMode, setParent, setTagged, setUntagged, setWiredPorts, uid, type Lab, newPort, findPort, portVlans,
+  removeDevice, removeNetwork, removeRack, setMode, setParent, setTagged, setUntagged, setWiredPorts, uid, type Lab, newPort, type Kind, type Port, subnetRange, findPort, portVlans,
 } from './model'
 
 globalThis.crypto ??= webcrypto as Crypto
@@ -26,6 +27,8 @@ const end = (l: Lab, device: string, i = 0) => ({ device, port: l.devices.find((
 const cable = (l: Lab) => l.links.push({ id: uid(), a: end(l, 'sw'), b: end(l, 'srv'), label: '', lacp: false, auto: false })
 
 test('address checks', () => {
+  assert.equal(subnetRange('192.168.2.0/23'), '192.168.2.1 – 192.168.3.254')
+  assert.equal(subnetRange('10.0.0.8/29'), '10.0.0.9 – 10.0.0.14')
   assert.ok(isIp('192.168.1.10') && isIp('10.0.0.1') && isIp('0.0.0.0'))
   assert.ok(!isIp('192.168.1') && !isIp('256.1.1.1') && !isIp('01.2.3.4'))
   assert.ok(isSubnet('10.0.0.0/8') && !isSubnet('10.0.0.0') && !isSubnet('10.0.0.0/33') && !isSubnet('10.0.0.0/8/1'))
@@ -207,4 +210,25 @@ test('the 3D view shows what a switch sees, and which way the measured data goes
     assert.ok(a === b || a.y !== b.y || Math.abs(a.z - b.z) > 0.6 || Math.abs(a.x - b.x) >= (a.w + b.w) / 2, `${a.name} is on ${b.name}`)
   assert.equal(portVlans(l, port('floor', '2')), 'Access, VLAN 10')
   assert.equal(portVlans(l, port('core', '1')), 'Trunk, tagged 10 20')
+})
+
+test('the network in layers', () => {
+  const port = (id: string, untagged: string | null, tagged: string[] = [], ifindex: number | null = null): Port => ({ ...newPort(id), id, untagged, tagged, mode: tagged.length ? 'trunk' : 'access', ifindex })
+  const l = lab()
+  l.devices = [
+    newDevice('router', { id: 'fw', name: 'fw', ip: '192.168.1.1', ports: [port('x0', null)] }),
+    newDevice('switch', { id: 'core', name: 'core', ports: [port('c1', null, ['lan', 'iot'], 1), port('c2', null, ['lan'], 2), port('c3', null, ['lan'], 3)] }),
+    newDevice('switch', { id: 'floor', name: 'floor', ports: [port('f1', null, ['lan'], 1), port('f2', null, ['lan'], 2), port('f3', 'lan', [], 3)] }),
+  ]
+  l.links = [['fw', 'x0', 'core', 'c1'], ['floor', 'f1', 'core', 'c2'], ['floor', 'f2', 'core', 'c3']].map(([a, p, b, q], i) => ({ id: `${i}`, a: { device: a, port: p }, b: { device: b, port: q }, label: '', lacp: false, auto: false }))
+  const node = (id: string, kind: Kind, children: TreeNode[] = []): TreeNode => ({ id, name: id, kind, ip: '', port: null, own_port: null, mode: null, untagged: null, tagged: [], more: 0, children })
+  const sync = { following: true, read: 1, error: '', up: {}, seen: {}, traffic: { 2: [10, 40], 3: [1, 2] } } as unknown as Sync
+  const subnet = (cidr: string, vlan: number | null): Subnet => ({ cidr, vlan, gateway: '', name: '', how: '', sure: true, scanned: 100 })
+  const hosts = [{ ip: '192.168.1.5', last_seen: 150 }, { ip: '192.168.1.6', last_seen: 50 }] as Host[]
+  const out = layers(l, buildGraph(l, { core: sync }), [node('fw', 'router', [node('core', 'switch', [node('floor', 'switch')])])], [subnet('192.168.1.0/24', 10), subnet('10.9.0.0/24', null)], hosts, (d) => d === 'floor')
+  assert.deepEqual(out.boxes.map((b) => [b.id, b.tier]), [['fw', 1], ['core', 2], ['floor', 3]])
+  const both = out.lines.find((x) => x.to === 'floor')!
+  // Two cables count as one line; down is away from the core
+  assert.deepEqual([both.from, both.cables, both.down, both.up, [...both.nets]], ['core', 2, 42, 11, ['lan']])
+  assert.deepEqual(out.zones.map((z) => [z.vlan, z.online, z.at, z.sure]), [[10, 1, ['floor'], true], [null, 0, ['fw'], false]])
 })

@@ -180,6 +180,8 @@ def told(subnets: list[dict]) -> None:
                 same = {"cidr": s["cidr"], "gateway": "", "name": "", "vlan": None, "how": "A switch or firewall is in it", "sure": True,
                         "scanned": min((x["scanned"] for x in guesses if x["scanned"]), default=None)}
                 subnets[:] = [x for x in subnets if x not in guesses] + [same]
+            elif not same["sure"]:
+                same |= {"sure": True, "how": "A switch or firewall is in it"}
             same["vlan"] = same["vlan"] or s["vlan"]
             if router[i]:
                 same["gateway"] = same["gateway"] or s["ip"]
