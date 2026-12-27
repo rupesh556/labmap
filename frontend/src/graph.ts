@@ -4,10 +4,18 @@ import { networkOf, type Device, type Kind, type Lab, type Port } from './model'
 
 export interface Node { id: string; name: string; kind: Kind; device?: Device; ports: Port[]; x: number; y: number; z: number; w: number; h: number; d: number
   /** Not in the diagram: a switch reports it on this port. */
-  seen?: boolean }
+  seen?: boolean
+  /** Its own colour, and for each port the colour of its VLAN when it has a link. */
+  color?: string; lights?: (string | null)[]
+  /** A LAN with its devices on it, or the ground that switches stand on. */
+  land?: { cols: number; space: number; hosts: { id: number; name: string; ip: string; kind: Kind }[] }
+  /** Its name is only shown when it is chosen. */
+  quiet?: boolean }
 export interface FlowEnd { node: string; port: Port | null }
 /** Mbit/s at the last check, from a to b and from b to a. Null when no followed switch has this cable. */
-export interface Edge { id: string; a: FlowEnd; b: FlowEnd; there: number | null; back: number | null }
+export interface Edge { id: string; a: FlowEnd; b: FlowEnd; there: number | null; back: number | null
+  /** Connected somehow, but no cable is known. */
+  guess?: boolean }
 export interface Hop { edge: Edge; reverse: boolean }
 export interface Graph { nodes: Map<string, Node>; edges: Edge[]; loose: number }
 
@@ -39,6 +47,7 @@ export function buildGraph(lab: Lab, syncs: Record<string, Sync>): Graph {
     const tb = measured(b.device.id, b.port)
     edges.push({ id: l.id, a: { node: a.device.id, port: a.port }, b: { node: b.device.id, port: b.port }, there: ta?.[1] ?? tb?.[0] ?? null, back: ta?.[0] ?? tb?.[1] ?? null })
   }
+  const colorOf = (id: string | null) => lab.networks.find((n) => n.id === id)?.color
   // What the switches see on ports without a drawn cable
   for (const d of lab.devices) {
     const sync = syncs[d.id]
@@ -48,10 +57,14 @@ export function buildGraph(lab: Lab, syncs: Record<string, Sync>): Graph {
       const s = sync.seen[p.ifindex]
       const id = `${d.id}:${p.id}`
       if (!nodes.has(d.id)) add(d.id, d.name, d.kind, d.ports, { device: d })
-      add(id, s?.neighbour || (s && s.count > 1 ? `${s.count} devices` : s?.names[0]) || 'Unknown device', 'other', [], { seen: true })
+      add(id, s?.neighbour || (s && s.count > 1 ? `${s.count} devices` : s?.names[0]) || 'Unknown device', 'other', [], { seen: true, color: colorOf(p.untagged) })
       const t = measured(d.id, p)
       edges.push({ id: `seen ${id}`, a: { node: d.id, port: p }, b: { node: id, port: null }, there: t?.[1] ?? null, back: t?.[0] ?? null })
     }
+  }
+  for (const n of nodes.values()) {
+    const up = syncs[n.id]?.up
+    if (up) n.lights = n.ports.map((p) => (p.ifindex !== null && up[p.ifindex] ? (p.mode === 'access' && colorOf(p.untagged)) || '#ffffff' : null))
   }
   place(nodes, edges)
   return { nodes, edges, loose: lab.devices.filter((d) => !d.parent && !nodes.has(d.id)).length }

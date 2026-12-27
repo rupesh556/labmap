@@ -10,7 +10,9 @@ A self-hosted map of your homelab: a diagram that knows ports and VLANs, an inve
 - **Diagram**: add devices, drag cables from port to port, ports drawn like the real sockets, undo/redo, automatic arranging, PNG export, JSON backup
 - **Ports and VLANs**: every switch port with its mode (access or trunk), VLAN, tagged VLANs, speed, uplink mark and what is connected to it.
   Change many ports at once ("1-12, 15"), and see per VLAN which ports are in it. Cables take the network's colour, get thicker with speed, and trunks are drawn double
-- **3D view**: which way data goes from one device to another, port by port, and between VLANs through the working firewall. Shows what is plugged into
+- **3D view, whole network**: the internet, firewalls, all switches and every LAN with its devices in one colourful landscape, with simulated data on its way.
+  Click a LAN to follow it. It also works before the cables are known
+- **3D view, cables and path**: which way data goes from one device to another, port by port, and between VLANs through the working firewall. Shows what is plugged into
   every switch (also what you never drew), trunk or access with the VLAN IDs, and how much data each cable carries each way
 - **Reads real switches**: ports, VLANs, links and traffic of managed switches over SNMP
 - **Compares the VLANs** on the firewall with those on the switches: a VLAN that is on one side only, tagged on one side and untagged on the other,
@@ -105,6 +107,7 @@ For live reload, run the backend as above and `npm run dev` in `frontend/`.
 | `backend/app/snmp.py`, `switches.py`, `cables.py` | SNMP reader, following switches, and finding the cables between them |
 | `frontend/src/model.ts` | The same rules in the browser, and the problem finder |
 | `frontend/src/store.ts` | State, undo/redo, autosave |
+| `frontend/src/landscape.ts`, `World.tsx` | The whole network in 3D |
 | `frontend/src/graph.ts`, `hologram.ts`, `Flow.tsx` | The way data takes, the 3D drawing, and the page around it |
 | `backend/app/vlans.py`, `history.py` | The VLANs of the firewall against the switches, and what changed since the last mapping |
 | `frontend/src/Overview.tsx`, `Infra.tsx` | The overview, and the network in layers |

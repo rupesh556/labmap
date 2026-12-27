@@ -2,13 +2,25 @@ import { ArrowDown, ArrowUp, Pause, Play, RotateCcw } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { buildGraph, mbit, route, waiting, type Edge } from './graph'
 import { createHologram, type Hologram } from './hologram'
+import { WorldView } from './World'
 import { netLabel, portVlans, type Lab, type Port } from './model'
 import { useStore } from './store'
 
 const HOLO = '#74f1ff'
 
-/** The network as a hologram: which way data goes, and what is plugged into what. */
 export default function Flow() {
+  const [whole, setWhole] = useState(true)
+  const tabs = (
+    <div className="holo-tabs" role="group" aria-label="What to show">
+      <button aria-pressed={whole} onClick={() => setWhole(true)}>Whole network</button>
+      <button aria-pressed={!whole} onClick={() => setWhole(false)}>Cables and path</button>
+    </div>
+  )
+  return whole ? <WorldView tabs={tabs} /> : <Cables tabs={tabs} />
+}
+
+/** The network as a hologram: which way data goes, and what is plugged into what. */
+function Cables({ tabs }: { tabs: React.ReactNode }) {
   const { lab, syncs, pairs, lit, toggleLit, check } = useStore()
   // The poll brings the same readings again and again: only new ones may rebuild the scene
   const readings = JSON.stringify(Object.entries(syncs).map(([id, s]) => [id, s.up, s.seen, s.traffic]))
@@ -44,7 +56,7 @@ export default function Flow() {
     try {
       hologram.current = createHologram(host.current!, graph, {
         pick: (id) => setChosen((c) => ({ ...c, focus: id })),
-        hover: (edge, x, y) => setTip(edge && { edge, x, y }),
+        hover: (on, x, y) => setTip(on?.edge ? { edge: on.edge, x, y } : null),
       })
       setBroken(false)
     } catch {
@@ -67,6 +79,7 @@ export default function Flow() {
     return (
       <main className="page">
         <h1>3D view</h1>
+        {tabs}
         <p className="hint">Nothing is connected yet. Draw a cable in the diagram, or let LabMap follow a real switch under Ports.</p>
       </main>
     )
@@ -80,6 +93,7 @@ export default function Flow() {
     <div className="flow">
       <main className="holo" aria-label="The network in 3D. The path and the connections are also listed beside it.">
         <div ref={host} className="holo-stage" />
+        {tabs}
         {broken && <p className="holo-broken">This browser can't show 3D graphics. The path and the connections are still listed here.</p>}
         {tip && (
           <div className="holo-tip" style={{ transform: `translate(${tip.x}px, ${tip.y}px)` }}>

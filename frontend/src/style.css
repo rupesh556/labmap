@@ -517,6 +517,31 @@ h4 { margin: 0 0 4px; font-size: 12px; font-weight: 400; color: var(--muted); }
 .holo-tag.dim { opacity: .5; }
 .holo-tag.off, .holo-tag.off small { color: #ff8a8a; }
 .holo-tag.port { padding: 0 6px; font: 500 12px/18px 'Fira Code', ui-monospace, monospace; background: #74f1ff; color: #002222; border-radius: 3px; text-shadow: none; }
+.holo-tag { --tint: #74f1ff; }
+.world .holo-tag { font-size: 12.5px; }
+.world .holo-tag.land { padding: 2px 8px 3px; border-radius: 5px; background: #070d1cc4; border-left: 3px solid var(--tint); text-align: left; text-shadow: none; }
+.holo-tag.faint { opacity: .18; }
+.holo.world { background: radial-gradient(ellipse at 50% 70%, #1b2557 0, #0c1230 42%, #060916 78%); }
+.world .holo-tag small { color: #b4c0e4; }
+.holo-tabs { position: absolute; left: 14px; top: 12px; display: flex; padding: 3px; gap: 3px; border-radius: 8px; background: #0a1328d9; border: 1px solid #33406b; }
+.holo-tabs button { background: none; border: 0; color: #c9d3f2; padding: 6px 12px; }
+.holo-tabs button[aria-pressed=true] { background: #33468c; color: #fff; }
+.page .holo-tabs { position: static; align-self: flex-start; }
+.world .holo-tools button { background: #131c3f; border-color: #33406b; }
+.world .holo-tools button:hover:not(:disabled) { background: #22305f; border-color: #8ea6ff; }
+.world .holo-tip { background: #0c1430; border-color: #8ea6ff; }
+.world .holo-hint { color: #b4c0e4; }
+.lan-list { display: grid; gap: 2px; }
+.lan-list > li > button { width: 100%; display: flex; align-items: center; gap: 9px; padding: 6px 8px; background: none; border: 0; text-align: left; }
+.lan-list > li > button:hover, .lan-list > li > button[aria-pressed=true] { background: var(--raised); }
+.lan-list > li > button span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.lan-list small { display: block; color: var(--muted); font-size: 12px; }
+.lan-list em { font-style: normal; font-variant-numeric: tabular-nums; color: var(--muted); }
+.lan-hosts { display: grid; gap: 5px; padding: 6px 8px 10px 25px; font-size: 13px; max-height: 260px; overflow-y: auto; }
+.lan-hosts li { display: flex; align-items: center; gap: 7px; }
+.lan-hosts svg { flex: none; color: var(--muted); }
+.lan-hosts span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.world-key { display: grid; gap: 6px; }
 .holo-hint { position: absolute; left: 16px; bottom: 16px; right: 240px; color: #93bfc1; font-size: 13px; pointer-events: none; }
 .holo-tools { position: absolute; right: 14px; bottom: 12px; display: flex; gap: 8px; }
 .holo-tools button { background: #0b2f30; border-color: #1c4a4c; }

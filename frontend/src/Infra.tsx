@@ -11,7 +11,7 @@ export interface Line { id: string; from: string; to: string; cables: number; do
 export interface Zone { id: string; net?: Network; vlan: number | null; name: string; subnets: Subnet[]; online: number; at: string[]; sure: boolean }
 type Graph = ReturnType<typeof buildGraph>
 
-const LOOSE = 99
+export const LOOSE = 99
 const GEAR: Kind[] = ['internet', 'router', 'switch', 'ap']
 
 /** The network in layers, the way large companies draw theirs: internet, firewalls, core, access, and the VLANs at the bottom. */

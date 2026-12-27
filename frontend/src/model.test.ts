@@ -3,6 +3,7 @@ import { webcrypto } from 'node:crypto'
 import { test } from 'node:test'
 import type { Host, PairState, Subnet, Sync, TreeNode } from './api'
 import { layers } from './Infra'
+import { buildWorld, wayOut } from './landscape'
 import { buildGraph, route, waiting } from './graph'
 import {
   cablesLost, freeUnit, inSubnet, isIp, isSubnet, linkRefusal, newDevice, normalize, pairOf, parallelCables, pickPorts, portRanges, problems, rackRefusal,
@@ -244,4 +245,34 @@ test('own device types', () => {
   removeType(l, 'bio')
   assert.equal(typeLabel(l, gate), 'Smart device')
   assert.deepEqual(normalize({ ...l, types: undefined } as unknown as Lab).types, [])
+})
+
+test('the whole network in 3D: every LAN has its way out, also when no cable is known', () => {
+  const l = lab()
+  l.networks = []
+  l.links = []
+  l.devices = [
+    newDevice('internet', { id: 'net', name: 'Internet', ports: [newPort('1')] }),
+    newDevice('router', { id: 'fw', name: 'fw', ip: '192.168.1.1', addresses: ['192.168.2.1'], ports: [newPort('w')] }),
+    newDevice('router', { id: 'fw2', name: 'fw2', ip: '192.168.1.3', ports: [newPort('w')] }),
+    newDevice('switch', { id: 's1', name: 's1', ip: '192.168.1.11' }), newDevice('switch', { id: 's2', name: 's2', ip: '192.168.1.12' }),
+  ]
+  const [a, b] = [l.devices[0].ports[0].id, l.devices[1].ports[0].id]
+  l.links = [{ id: 'k', a: { device: 'net', port: a }, b: { device: 'fw', port: b }, label: '', lacp: false, auto: false }]
+  const node = (id: string, kind: Kind, children: TreeNode[] = []): TreeNode => ({ id, name: id, kind, ip: '', port: null, own_port: null, mode: null, untagged: null, tagged: [], more: 0, children })
+  const subnets = [1, 2].map((n): Subnet => ({ cidr: `192.168.${n}.0/24`, vlan: null, gateway: `192.168.${n}.1`, name: '', how: '', sure: true, scanned: 100 }))
+  const host = (id: number, ip: string, last_seen = 150) => ({ id, ip, mac: '', maker: '', hostname: `h${id}`, services: [], kind: 'pc', hidden: false, last_seen }) as Host
+  const hosts = [host(1, '192.168.1.1'), host(2, '192.168.1.11'), host(3, '192.168.1.50'), host(4, '192.168.2.1'), host(5, '192.168.2.60'), host(6, '192.168.2.61', 50)]
+  const roots = [node('net', 'internet', [node('fw', 'router')]), node('fw2', 'router'), node('s1', 'switch'), node('s2', 'switch')]
+  const world = buildWorld(l, {}, roots, subnets, hosts)
+  // Switches, firewalls and their gateway addresses are no devices of a LAN, and neither is what is offline
+  assert.deepEqual(world.lans.map((x) => x.hosts.map((h) => h.ip)), [['192.168.1.50'], ['192.168.2.60']])
+  assert.equal(new Set(world.lans.map((x) => x.color)).size, 2)
+  assert.deepEqual([world.switches, world.loose], [2, 2])
+  const way = (id: string, blocked: string[] = []) => wayOut(world, id, new Set(blocked)).map((h) => (h.reverse ? h.edge.a.node : h.edge.b.node))
+  assert.deepEqual(way('192.168.2.0/24'), ['deck', 'fw', 'net'])
+  assert.deepEqual(way('192.168.2.0/24', ['fw']), [])
+  // Nothing stands in anything else
+  const lands = [...world.graph.nodes.values()].filter((n) => n.id.startsWith('lan '))
+  for (const p of lands) for (const q of lands) if (p !== q) assert.ok(Math.abs(p.x - q.x) >= (p.w + q.w) / 2 || Math.abs(p.z - q.z) >= (p.d + q.d) / 2)
 })
