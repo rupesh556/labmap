@@ -7,7 +7,9 @@ export type PortType = 'rj45' | 'sfp' | 'wifi'
 export type PortMode = 'access' | 'trunk'
 export type CheckMethod = 'none' | 'ping' | 'tcp' | 'http' | 'https'
 
-export interface Network { id: string; name: string; vlan: number | null; subnet: string; color: string }
+export interface Network { id: string; name: string; vlan: number | null; subnet: string; color: string
+  /** The device it comes from and its port there, as the user told. */
+  source: string | null; port: string }
 export interface Port { id: string; name: string; type: PortType; speed: number; mode: PortMode; uplink: boolean; untagged: string | null; tagged: string[]
   /** The real switch's number for this port, once it was read over SNMP. */
   ifindex: number | null }
@@ -20,6 +22,8 @@ export interface Device {
   /** Its other addresses, such as the gateway of each VLAN on a firewall. */
   addresses: string[]
   mac: string; model: string; os: string; url: string; notes: string
+  /** What it is plugged into, where the user told so and no cable is known. */
+  uplinks: string[]
   parent: string | null; x: number; y: number; ports: Port[]; services: Service[]
   check: { method: CheckMethod; port: number | null }
   /** Where it is mounted: u is the lowest unit it takes, counted from the bottom. */
@@ -70,7 +74,7 @@ export function newPort(name: string, type: PortType = 'rj45'): Port {
 export function newDevice(kind: Kind, over: Partial<Device> = {}): Device {
   const t = KINDS[kind]
   return {
-    id: uid(), kind, type: null, name: t.label, ip: '', addresses: [], mac: '', model: '', os: '', url: '', notes: '', parent: null, x: 0, y: 0,
+    id: uid(), kind, type: null, name: t.label, ip: '', addresses: [], uplinks: [], mac: '', model: '', os: '', url: '', notes: '', parent: null, x: 0, y: 0,
     ports: [...t.ports.map((n) => newPort(n)), ...(t.wifi ? [newPort('wifi', 'wifi')] : [])],
     services: [], check: { method: 'none', port: null }, rack: null, u: 1, height: 1, ...over,
   }
@@ -79,12 +83,12 @@ export function newDevice(kind: Kind, over: Partial<Device> = {}): Device {
 /** Fills in what labs and backups from older versions don't have. */
 export function normalize(doc: Lab): Lab {
   return {
-    networks: doc.networks,
+    networks: doc.networks.map((n) => ({ ...n, source: n.source ?? null, port: n.port ?? '' })),
     racks: doc.racks ?? [],
     pairs: doc.pairs ?? [],
     types: doc.types ?? [],
     devices: doc.devices.map((d) => ({
-      ...d, type: d.type ?? null, addresses: d.addresses ?? [], rack: d.rack ?? null, u: d.u ?? 1, height: d.height ?? 1,
+      ...d, type: d.type ?? null, addresses: d.addresses ?? [], uplinks: d.uplinks ?? [], rack: d.rack ?? null, u: d.u ?? 1, height: d.height ?? 1,
       ports: d.ports.map((p) => ({ ...p, uplink: p.uplink ?? false, ifindex: p.ifindex ?? null, mode: p.mode ?? (p.tagged.length ? 'trunk' : 'access') })),
     })),
     links: doc.links.map((l) => ({ ...l, lacp: l.lacp ?? false, auto: l.auto ?? false })),
@@ -95,7 +99,7 @@ export const netLabel = (n: Network) => (n.vlan === null ? n.name : `${n.vlan} Â
 
 export function addNetwork(lab: Lab, name: string, vlan: number | null): Network {
   const color = NETWORK_COLORS.find((c) => !lab.networks.some((n) => n.color === c)) ?? NETWORK_COLORS[lab.networks.length % NETWORK_COLORS.length]
-  const n = { id: uid(), name, vlan, subnet: '', color }
+  const n: Network = { id: uid(), name, vlan, subnet: '', color, source: null, port: '' }
   lab.networks.push(n)
   return n
 }
@@ -140,6 +144,16 @@ export function removeDevice(lab: Lab, id: string): void {
   lab.devices = lab.devices.filter((d) => !gone.has(d.id))
   lab.links = lab.links.filter((l) => !gone.has(l.a.device) && !gone.has(l.b.device))
   lab.pairs = lab.pairs.filter((p) => !gone.has(p.primary) && !gone.has(p.standby))
+  for (const n of lab.networks) if (n.source && gone.has(n.source)) n.source = null
+  for (const d of lab.devices) if (d.uplinks.some((u) => gone.has(u))) d.uplinks = d.uplinks.filter((u) => !gone.has(u))
+}
+
+/** What the user told about who is plugged into what, except where cables say it already. */
+export function toldLinks(lab: Lab): { low: string; up: string }[] {
+  const group = new Map(lab.devices.filter((d) => !d.parent).map((d) => [d.id, d.id]))
+  const top = (id: string): string => { while (group.get(id) !== id) id = group.get(id)!; return id }
+  for (const l of lab.links) if (group.has(l.a.device) && group.has(l.b.device)) group.set(top(l.a.device), top(l.b.device))
+  return lab.devices.flatMap((d) => (d.parent ? [] : d.uplinks.filter((u) => group.has(u) && top(u) !== top(d.id)).map((up) => ({ low: d.id, up }))))
 }
 
 export const pairOf = (lab: Lab, id: string) => lab.pairs.find((p) => p.primary === id || p.standby === id)

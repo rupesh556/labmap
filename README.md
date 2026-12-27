@@ -4,14 +4,16 @@ A self-hosted map of your homelab: a diagram that knows ports and VLANs, an inve
 
 ## What it does
 
-- **Overview**: press **Map my network** and LabMap finds the subnets, devices, switches, firewalls, VLANs and cables by itself. Shows them in layers
-  (internet, firewall, core, access, LANs) with the data on each cable, and the way from the internet down to every device, port by port.
-  The gateways of the VLANs are shown as addresses of the one firewall they are on. VLANs and ports need the SNMP community of your switches
+- **Overview**: only the infrastructure, in layers: internet, firewall, core, main switches, access switches and access points. Press **Map my network** and LabMap
+  finds the subnets, switches, firewalls, VLANs and cables by itself. VLANs, ports and cables need the SNMP community of your switches
+- **Your structure**: press **Change the structure** to tell which firewall, core and main switches you have and what hangs under them. No SNMP needed.
+  Cables that LabMap reads from the switches count first
+- **One firewall, its VLANs on demand**: the VLAN gateways are addresses of the firewall, not boxes of their own. Click the firewall or a switch for its VLANs,
+  or press **Show VLANs**. **Edit VLANs** says what each one is for, which device it comes from, and its port there
 - **Diagram**: add devices, drag cables from port to port, ports drawn like the real sockets, undo/redo, automatic arranging, PNG export, JSON backup
 - **Ports and VLANs**: every switch port with its mode (access or trunk), VLAN, tagged VLANs, speed, uplink mark and what is connected to it.
   Change many ports at once ("1-12, 15"), and see per VLAN which ports are in it. Cables take the network's colour, get thicker with speed, and trunks are drawn double
-- **3D view, whole network**: the internet, firewalls, all switches and every LAN with its devices in one colourful landscape, with simulated data on its way.
-  Click a LAN to follow it. It also works before the cables are known
+- **3D view, whole network**: the same infrastructure as a colourful landscape, with simulated data on its way to the internet, and the VLANs when asked for
 - **3D view, cables and path**: which way data goes from one device to another, port by port, and between VLANs through the working firewall. Shows what is plugged into
   every switch (also what you never drew), trunk or access with the VLAN IDs, and how much data each cable carries each way
 - **Reads real switches**: ports, VLANs, links and traffic of managed switches over SNMP
@@ -111,6 +113,8 @@ For live reload, run the backend as above and `npm run dev` in `frontend/`.
 | `frontend/src/graph.ts`, `hologram.ts`, `Flow.tsx` | The way data takes, the 3D drawing, and the page around it |
 | `backend/app/vlans.py`, `history.py` | The VLANs of the firewall against the switches, and what changed since the last mapping |
 | `frontend/src/Overview.tsx`, `Infra.tsx` | The overview, and the network in layers |
+| `frontend/src/plan.ts`, `Structure.tsx` | How the network is built, as the user tells it |
+| `frontend/src/lanes.ts`, `Vlans.tsx` | What each VLAN is for, where it comes from and its port |
 | `frontend/src/Diagram.tsx`, `Ports.tsx`, `Racks.tsx`, `Panel.tsx`, `Inventory.tsx`, `Discover.tsx` | The views |
 
 ## Settings

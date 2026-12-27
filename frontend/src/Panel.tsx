@@ -108,6 +108,19 @@ function DevicePanel({ d, lab }: { d: Device; lab: Lab }) {
       </section>
 
       {(d.kind === 'router' || pairOf(lab, d.id)) && <Failover d={d} lab={lab} />}
+      {!d.parent && d.kind !== 'internet' && (
+        <section>
+          <h3>Plugged into</h3>
+          {d.uplinks.length > 0 && <ul className="addresses">{d.uplinks.map((u) => {
+            const name = lab.devices.find((x) => x.id === u)?.name ?? '?'
+            return <li key={u}>{name}<button className="icon" aria-label={`Not plugged into ${name}`} title="Remove" onClick={() => edit((x) => { x.uplinks = x.uplinks.filter((y) => y !== u) })}><X size={13} /></button></li>
+          })}</ul>}
+          <Select label="Add, when you don’t know the port" value="" onChange={(v) => { if (v) edit((x) => { x.uplinks = [...x.uplinks, v].slice(-8) }) }}>
+            <option value="">Choose…</option>
+            {lab.devices.filter((x) => !x.parent && x.id !== d.id && !d.uplinks.includes(x.id) && !x.uplinks.includes(d.id) && ['internet', 'router', 'switch', 'ap'].includes(x.kind)).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+          </Select>
+        </section>
+      )}
       {!d.parent && <Ports d={d} lab={lab} />}
       {!d.parent && lab.racks.length > 0 && <RackPlace d={d} lab={lab} />}
 

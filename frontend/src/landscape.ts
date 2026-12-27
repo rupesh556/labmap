@@ -1,46 +1,32 @@
-// The whole network as a landscape: internet on top, then the firewalls and switches, and every LAN as an island with its devices.
-import type { Host, Subnet, TreeNode } from './api'
+// The whole network as a landscape: internet on top, then the firewalls and switches, and the VLANs as islands when asked for.
+import type { Subnet, TreeNode } from './api'
 import { buildGraph, type Edge, type Graph, type Hop, type Node } from './graph'
 import { layers, LOOSE, type Zone } from './Infra'
-import { inSubnet, type Lab } from './model'
+import type { Lab } from './model'
+import { laneTitle } from './lanes'
 import type { Sync } from './api'
 
 /** For LANs without a VLAN colour. */
 const PALETTE = ['#4cc9f0', '#f72585', '#ffd166', '#06d6a0', '#b388ff', '#ff8c42', '#8ac926', '#ff5d73', '#5e8bff', '#e056fd', '#ff9ff3', '#c6e377', '#ffa8a8', '#9ad0ff']
-const DRAWN = 150 // devices of one LAN; the label tells how many there are
-const SPACE = 0.85
 const DECK = 'deck'
 
-export interface Dot { id: number; name: string; ip: string; kind: Host['kind'] }
-export interface Lan extends Zone { color: string; hosts: Dot[]; title: string; range: string; gateway: string }
-export interface World { graph: Graph; lans: Lan[]; switches: number; loose: number }
+export interface Lan extends Zone { color: string; title: string }
+/** `starts`: where data sets off for the internet. */
+export interface World { graph: Graph; lans: Lan[]; starts: { id: string; color: string }[]; switches: number; loose: number }
 
-export function buildWorld(lab: Lab, syncs: Record<string, Sync>, roots: TreeNode[], subnets: Subnet[], hosts: Host[]): World {
+export function buildWorld(lab: Lab, syncs: Record<string, Sync>, roots: TreeNode[], subnets: Subnet[], vlans: boolean): World {
   const isUp = (device: string, port: string) => {
     const p = lab.devices.find((d) => d.id === device)?.ports.find((x) => x.id === port)
     return !!p && p.ifindex !== null && !!syncs[device]?.up[p.ifindex]
   }
   const real = buildGraph(lab, syncs)
-  const { boxes, lines, zones } = layers(lab, real, roots, subnets, hosts, isUp)
+  const { boxes, lines, zones } = layers(lab, real, roots, subnets, isUp)
   const device = new Map(lab.devices.map((d) => [d.id, d]))
-  const gear = boxes.map((b) => device.get(b.id)!)
-  const isGear = (h: Host) => gear.some((d) => (h.mac && d.mac === h.mac) || d.ip === h.ip || d.addresses.includes(h.ip))
 
   let next = 0
   const taken = new Set(zones.map((z) => z.net?.color.toLowerCase()))
   const free = PALETTE.filter((c) => !taken.has(c))
-  const lans: Lan[] = zones.map((z) => {
-    const here = hosts.filter((h) => !h.hidden && !isGear(h) && z.subnets.some((s) => inSubnet(h.ip, s.cidr) && (s.scanned === null || h.last_seen >= s.scanned)))
-    const cidr = z.subnets[0]?.cidr ?? ''
-    return {
-      ...z, color: z.net?.color ?? free[next++ % free.length], range: cidr, gateway: z.subnets[0]?.gateway ?? '',
-      title: z.name && z.vlan && z.name !== `VLAN ${z.vlan}` ? `${z.name}, VLAN ${z.vlan}` : z.name || (z.vlan ? `VLAN ${z.vlan}` : cidr) || 'LAN',
-      hosts: here.map((h) => {
-        const d = lab.devices.find((x) => (h.mac && x.mac === h.mac) || x.ip === h.ip)
-        return { id: h.id, name: d?.name ?? (h.hostname || h.maker || 'Unknown device'), ip: h.ip, kind: d?.kind ?? h.kind }
-      }),
-    }
-  })
+  const lans = zones.map((z): Lan => ({ ...z, color: z.net?.color ?? free[next++ % free.length], title: laneTitle(z) }))
 
   const nodes = new Map<string, Node>()
   const edges: Edge[] = []
@@ -48,13 +34,7 @@ export function buildWorld(lab: Lab, syncs: Record<string, Sync>, roots: TreeNod
     edges.push({ id, a: { node: a, port: null }, b: { node: b, port: null }, there, back, guess })
 
   // The islands on the ground
-  const land = (l: Lan): Node => {
-    const n = Math.min(l.hosts.length, DRAWN)
-    const cols = Math.max(4, Math.ceil(Math.sqrt(n * 1.7)))
-    const w = cols * SPACE + 0.7, d = Math.max(2, Math.ceil(n / cols)) * SPACE + 0.7
-    return { id: `lan ${l.id}`, name: l.title, kind: 'other', ports: [], x: 0, y: 0, z: 0, w, h: 0.16, d, color: l.color, land: { cols, space: SPACE, hosts: l.hosts.slice(0, DRAWN) } }
-  }
-  const lands = lans.map(land)
+  const lands = (vlans ? lans : []).map((l): Node => ({ id: `lan ${l.id}`, name: l.title, kind: 'other', ports: [], x: 0, y: 0, z: 0, w: 3.6, h: 0.16, d: 1.7, color: l.color, land: true }))
   const area = lands.reduce((s, n) => s + (n.w + 1.4) * (n.d + 1.8), 0)
   shelves(lands, Math.max(20, Math.sqrt(area * 2.1)), 1.4, 1.8)
 
@@ -62,7 +42,10 @@ export function buildWorld(lab: Lab, syncs: Record<string, Sync>, roots: TreeNod
   // High enough to see the LANs below it
   const deep = lands.length ? Math.max(...lands.map((n) => n.z + n.d / 2)) : 0
   let y = lands.length ? Math.max(5.2, tiers[0] === LOOSE ? deep * 0.62 + 3 : 0) : 0
-  for (const tier of tiers) {
+  const heights = new Map<number, number>()
+  for (const t of tiers) { heights.set(t, y); y += t === 1 ? 4 : 3.6 }
+  for (const tier of [...tiers].reverse()) {
+    const y = heights.get(tier)!
     const row = boxes.filter((b) => b.tier === tier).map((b): Node => {
       const d = device.get(b.id)!
       const known = real.nodes.get(b.id)
@@ -74,11 +57,15 @@ export function buildWorld(lab: Lab, syncs: Record<string, Sync>, roots: TreeNod
     if (tier === LOOSE) {
       shelves(row, Math.max(8, Math.min(26, Math.sqrt(row.length) * 4.6)), 0.6, 0.7)
       const w = Math.max(...row.map((n) => Math.abs(n.x) + n.w / 2)) * 2 + 1.2, d = Math.max(...row.map((n) => Math.abs(n.z) + n.d / 2)) * 2 + 1.2
-      nodes.set(DECK, { id: DECK, name: `${row.length} ${row.length === 1 ? 'switch' : 'switches'}`, kind: 'switch', ports: [], x: 0, y: y - 0.4, z: 0, w, h: 0.12, d, color: '#3ddbd9', land: { cols: 1, space: 1, hosts: [] } })
+      nodes.set(DECK, { id: DECK, name: `${row.length} ${row.length === 1 ? 'switch' : 'switches'}`, kind: 'switch', ports: [], x: 0, y: y - 0.4, z: 0, w, h: 0.12, d, color: '#3ddbd9', land: true })
       for (const n of row) n.y = y
-    } else shelves(row, 30, 1.6, 2.2)
+    } else {
+      // Next to what they are plugged into, so that cables cross less
+      const over = (n: Node) => { const up = lines.filter((l) => l.to === n.id && nodes.has(l.from)); return up.length ? up.reduce((s, l) => s + nodes.get(l.from)!.x, 0) / up.length : 0 }
+      row.sort((a, b) => over(a) - over(b))
+      shelves(row, 30, 1.6, 2.2)
+    }
     for (const n of row) nodes.set(n.id, n)
-    y += tier === 1 ? 4 : 3.6
   }
   for (const n of lands) nodes.set(n.id, n)
   for (const l of lines) link(l.id, l.from, l.to, l.down, l.up, !l.cables)
@@ -87,15 +74,15 @@ export function buildWorld(lab: Lab, syncs: Record<string, Sync>, roots: TreeNod
   const deck = nodes.has(DECK)
   const placed = boxes.some((b) => b.kind === 'switch' && b.tier !== LOOSE)
   const wall = boxes.filter((b) => b.kind === 'router')
-  const joined = new Set<string>()
-  for (const l of lans) {
-    const via = deck && !placed && !l.sure
-    if (via) {
-      link(`${DECK} ${l.id}`, DECK, `lan ${l.id}`, null, null, true)
-      for (const id of l.at.length ? l.at : wall.slice(0, 1).map((b) => b.id)) if (!joined.has(id)) { joined.add(id); link(`${id} ${DECK}`, id, DECK, null, null, true) }
-    } else for (const id of l.at) link(`${id} ${l.id}`, id, `lan ${l.id}`, null, null, !l.sure)
-  }
-  return { graph: { nodes, edges, loose: 0 }, lans, switches: boxes.filter((b) => b.kind === 'switch').length, loose: boxes.filter((b) => b.tier === LOOSE).length }
+  const via = deck && !placed
+  if (via && wall[0]) link(`${wall[0].id} ${DECK}`, wall[0].id, DECK, null, null, true)
+  if (vlans) for (const l of lans) for (const id of via && !l.drawn ? [DECK] : l.at) link(`${id} ${l.id}`, id, `lan ${l.id}`, null, null, !l.drawn)
+  // Without the VLANs, data sets off at the switches where the network ends
+  const ends = boxes.filter((b) => b.tier !== LOOSE && b.kind !== 'internet' && b.kind !== 'router' && !lines.some((l) => l.from === b.id)).map((b) => b.id)
+  if (via) ends.push(DECK)
+  if (!ends.length) ends.push(...wall.map((b) => b.id))
+  const starts = vlans && lans.length ? lans.map((l) => ({ id: `lan ${l.id}`, color: l.color })) : ends.map((id, i) => ({ id, color: PALETTE[i % PALETTE.length] }))
+  return { graph: { nodes, edges, loose: 0 }, lans, starts, switches: boxes.filter((b) => b.kind === 'switch').length, loose: boxes.filter((b) => b.tier === LOOSE).length }
 }
 
 /** Puts things in rows, one behind the other, around the middle. */
@@ -116,10 +103,9 @@ function shelves(list: Node[], most: number, gapX: number, gapZ: number): void {
   })
 }
 
-/** The way from a LAN out to the internet, or to its firewall when no internet is drawn. Not through what is off or waiting. */
-export function wayOut(world: World, lan: string, blocked: Set<string>): Hop[] {
+/** The way from a VLAN or a switch out to the internet, or to its firewall when no internet is drawn. Not through what is off or waiting. */
+export function wayOut(world: World, start: string, blocked: Set<string>): Hop[] {
   const { nodes, edges } = world.graph
-  const start = `lan ${lan}`
   const paths = new Map<string, Hop[]>([[start, []]])
   const queue = [start]
   let wall: Hop[] = []

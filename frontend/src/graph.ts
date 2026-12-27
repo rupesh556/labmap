@@ -1,6 +1,6 @@
 // What the 3D view shows: the devices with their places, the cables with the data measured on them, and the way data takes.
 import type { PairState, Sync } from './api'
-import { networkOf, type Device, type Kind, type Lab, type Port } from './model'
+import { networkOf, toldLinks, type Device, type Kind, type Lab, type Port } from './model'
 
 export interface Node { id: string; name: string; kind: Kind; device?: Device; ports: Port[]; x: number; y: number; z: number; w: number; h: number; d: number
   /** Not in the diagram: a switch reports it on this port. */
@@ -8,7 +8,7 @@ export interface Node { id: string; name: string; kind: Kind; device?: Device; p
   /** Its own colour, and for each port the colour of its VLAN when it has a link. */
   color?: string; lights?: (string | null)[]
   /** A LAN with its devices on it, or the ground that switches stand on. */
-  land?: { cols: number; space: number; hosts: { id: number; name: string; ip: string; kind: Kind }[] }
+  land?: boolean
   /** Its name is only shown when it is chosen. */
   quiet?: boolean }
 export interface FlowEnd { node: string; port: Port | null }
@@ -46,6 +46,11 @@ export function buildGraph(lab: Lab, syncs: Record<string, Sync>): Graph {
     const ta = measured(a.device.id, a.port)
     const tb = measured(b.device.id, b.port)
     edges.push({ id: l.id, a: { node: a.device.id, port: a.port }, b: { node: b.device.id, port: b.port }, there: ta?.[1] ?? tb?.[0] ?? null, back: ta?.[0] ?? tb?.[1] ?? null })
+  }
+  // Plugged into each other, as the user told: on which ports nobody knows
+  for (const { low, up } of toldLinks(lab)) {
+    for (const id of [up, low]) if (!nodes.has(id)) { const d = lab.devices.find((x) => x.id === id)!; add(id, d.name, d.kind, d.ports, { device: d }) }
+    edges.push({ id: `told ${up} ${low}`, a: { node: up, port: null }, b: { node: low, port: null }, there: null, back: null, guess: true })
   }
   const colorOf = (id: string | null) => lab.networks.find((n) => n.id === id)?.color
   // What the switches see on ports without a drawn cable

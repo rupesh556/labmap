@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict'
 import { webcrypto } from 'node:crypto'
 import { test } from 'node:test'
-import type { Host, PairState, Subnet, Sync, TreeNode } from './api'
+import type { PairState, Subnet, Sync, TreeNode } from './api'
 import { layers } from './Infra'
 import { buildWorld, wayOut } from './landscape'
 import { buildGraph, route, waiting } from './graph'
+import { applyPlan, planRefusal, readPlan } from './plan'
+import { foldGateways, lanes, lanesOn, mainWall, strayGateways } from './lanes'
 import {
   cablesLost, freeUnit, inSubnet, isIp, isSubnet, linkRefusal, newDevice, normalize, pairOf, parallelCables, pickPorts, portRanges, problems, rackRefusal,
-  removeDevice, removeNetwork, removeType, typeLabel, typeRefusal, removeRack, setMode, setParent, setTagged, setUntagged, setWiredPorts, uid, type Lab, newPort, type Kind, type Port, subnetRange, findPort, portVlans,
+  removeDevice, removeNetwork, removeType, typeLabel, typeRefusal, removeRack, setMode, setParent, setTagged, setUntagged, setWiredPorts, uid, type Lab, newPort, type Kind, type Port, subnetRange, findPort, toldLinks, portVlans,
 } from './model'
 
 globalThis.crypto ??= webcrypto as Crypto
@@ -15,8 +17,8 @@ globalThis.crypto ??= webcrypto as Crypto
 function lab(): Lab {
   return {
     networks: [
-      { id: 'lan', name: 'LAN', vlan: 10, subnet: '192.168.1.0/24', color: '#58a6ff' },
-      { id: 'iot', name: 'IoT', vlan: 20, subnet: '192.168.20.0/24', color: '#58a6ff' },
+      { id: 'lan', name: 'LAN', vlan: 10, subnet: '192.168.1.0/24', color: '#58a6ff', source: null, port: '' },
+      { id: 'iot', name: 'IoT', vlan: 20, subnet: '192.168.20.0/24', color: '#58a6ff', source: null, port: '' },
     ],
     devices: [newDevice('switch', { id: 'sw', name: 'sw' }), newDevice('server', { id: 'srv', name: 'srv' }), newDevice('phone', { id: 'ph', name: 'ph' })],
     links: [],
@@ -164,7 +166,7 @@ test('older labs get what they lack', () => {
 /** Internet, two firewalls, a core switch, a floor switch; a PC in VLAN 10, a camera in VLAN 20. */
 function office() {
   const l: Lab = { networks: [], devices: [], links: [], racks: [], pairs: [], types: [] }
-  const net = (vlan: number) => { const id = `v${vlan}`; l.networks.push({ id, name: id, vlan, subnet: '', color: '#58a6ff' }); return id }
+  const net = (vlan: number) => { const id = `v${vlan}`; l.networks.push({ id, name: id, vlan, subnet: '', color: '#58a6ff', source: null, port: '' }); return id }
   const [v10, v20] = [net(10), net(20)]
   for (const [id, kind, n] of [['net', 'internet', 2], ['f1', 'router', 2], ['f2', 'router', 2], ['core', 'switch', 6], ['floor', 'switch', 4], ['pc', 'pc', 1], ['cam', 'camera', 1]] as const)
     l.devices.push(newDevice(kind, { id, name: id, ports: Array.from({ length: n }, (_, i) => ({ ...newPort(String(i + 1)), id: String(i + 1), ifindex: kind === 'switch' ? i + 1 : null })) }))
@@ -226,13 +228,13 @@ test('the network in layers', () => {
   const node = (id: string, kind: Kind, children: TreeNode[] = []): TreeNode => ({ id, name: id, kind, ip: '', port: null, own_port: null, mode: null, untagged: null, tagged: [], more: 0, children })
   const sync = { following: true, read: 1, error: '', up: {}, seen: {}, traffic: { 2: [10, 40], 3: [1, 2] } } as unknown as Sync
   const subnet = (cidr: string, vlan: number | null): Subnet => ({ cidr, vlan, gateway: '', name: '', how: '', sure: true, scanned: 100 })
-  const hosts = [{ ip: '192.168.1.5', last_seen: 150 }, { ip: '192.168.1.6', last_seen: 50 }] as Host[]
-  const out = layers(l, buildGraph(l, { core: sync }), [node('fw', 'router', [node('core', 'switch', [node('floor', 'switch')])])], [subnet('192.168.1.0/24', 10), subnet('10.9.0.0/24', null)], hosts, (d) => d === 'floor')
+  const out = layers(l, buildGraph(l, { core: sync }), [node('fw', 'router', [node('core', 'switch', [node('floor', 'switch')])])], [subnet('192.168.1.0/24', 10), subnet('10.9.0.0/24', null)], (d) => d === 'floor')
   assert.deepEqual(out.boxes.map((b) => [b.id, b.tier]), [['fw', 1], ['core', 2], ['floor', 3]])
   const both = out.lines.find((x) => x.to === 'floor')!
   // Two cables count as one line; down is away from the core
   assert.deepEqual([both.from, both.cables, both.down, both.up, [...both.nets]], ['core', 2, 42, 11, ['lan']])
-  assert.deepEqual(out.zones.map((z) => [z.vlan, z.online, z.at, z.sure]), [[10, 1, ['floor'], true], [null, 0, ['fw'], false]])
+  // Where a port has it for sure, or else below the firewall, through the core
+  assert.deepEqual(out.zones.map((z) => [z.vlan, z.at, z.drawn, z.from?.id]), [[10, ['floor'], true, 'fw'], [20, ['core'], false, 'fw'], [null, ['core'], false, 'fw']])
 })
 
 test('own device types', () => {
@@ -261,18 +263,77 @@ test('the whole network in 3D: every LAN has its way out, also when no cable is 
   l.links = [{ id: 'k', a: { device: 'net', port: a }, b: { device: 'fw', port: b }, label: '', lacp: false, auto: false }]
   const node = (id: string, kind: Kind, children: TreeNode[] = []): TreeNode => ({ id, name: id, kind, ip: '', port: null, own_port: null, mode: null, untagged: null, tagged: [], more: 0, children })
   const subnets = [1, 2].map((n): Subnet => ({ cidr: `192.168.${n}.0/24`, vlan: null, gateway: `192.168.${n}.1`, name: '', how: '', sure: true, scanned: 100 }))
-  const host = (id: number, ip: string, last_seen = 150) => ({ id, ip, mac: '', maker: '', hostname: `h${id}`, services: [], kind: 'pc', hidden: false, last_seen }) as Host
-  const hosts = [host(1, '192.168.1.1'), host(2, '192.168.1.11'), host(3, '192.168.1.50'), host(4, '192.168.2.1'), host(5, '192.168.2.60'), host(6, '192.168.2.61', 50)]
   const roots = [node('net', 'internet', [node('fw', 'router')]), node('fw2', 'router'), node('s1', 'switch'), node('s2', 'switch')]
-  const world = buildWorld(l, {}, roots, subnets, hosts)
-  // Switches, firewalls and their gateway addresses are no devices of a LAN, and neither is what is offline
-  assert.deepEqual(world.lans.map((x) => x.hosts.map((h) => h.ip)), [['192.168.1.50'], ['192.168.2.60']])
+  const world = buildWorld(l, {}, roots, subnets, true)
   assert.equal(new Set(world.lans.map((x) => x.color)).size, 2)
   assert.deepEqual([world.switches, world.loose], [2, 2])
-  const way = (id: string, blocked: string[] = []) => wayOut(world, id, new Set(blocked)).map((h) => (h.reverse ? h.edge.a.node : h.edge.b.node))
+  const way = (id: string, blocked: string[] = []) => wayOut(world, `lan ${id}`, new Set(blocked)).map((h) => (h.reverse ? h.edge.a.node : h.edge.b.node))
   assert.deepEqual(way('192.168.2.0/24'), ['deck', 'fw', 'net'])
   assert.deepEqual(way('192.168.2.0/24', ['fw']), [])
+  // The VLANs only when asked for; the data then sets off at the switches
+  const plain = buildWorld(l, {}, roots, subnets, false)
+  assert.deepEqual([[...plain.graph.nodes.keys()].filter((id) => id.startsWith('lan ')), plain.starts.map((x) => x.id)], [[], ['deck']])
+  assert.equal(wayOut(plain, 'deck', new Set()).length, 2)
   // Nothing stands in anything else
   const lands = [...world.graph.nodes.values()].filter((n) => n.id.startsWith('lan '))
   for (const p of lands) for (const q of lands) if (p !== q) assert.ok(Math.abs(p.x - q.x) >= (p.w + q.w) / 2 || Math.abs(p.z - q.z) >= (p.d + q.d) / 2)
+})
+
+test('the user tells how the network is built', () => {
+  const l = lab()
+  l.links = []
+  l.devices = [
+    newDevice('router', { id: 'fw', name: 'Firewall', ip: '192.168.1.1' }), newDevice('router', { id: 'g', name: 'Router 192.168.20.1', ip: '192.168.20.1' }),
+    ...['core', 'lan', 'w1', 'w2', 'a'].map((id) => newDevice('switch', { id, name: id })), newDevice('ap', { id: 'ap', name: 'ap' }),
+  ]
+  const plan = readPlan(l)
+  assert.equal(plan.wall?.id, 'fw')
+  assert.equal(planRefusal(plan), 'Choose the core switch')
+  const take = (id: string) => { const x = plan.low.find((p) => p.id === id)!; plan.low = plan.low.filter((p) => p !== x); return x }
+  plan.core = take('core')
+  plan.main = [take('lan'), take('w1'), take('w2')]
+  plan.standby = { key: 'new', id: null, name: 'Firewall 2' }
+  plan.low.find((p) => p.id === 'a')!.up = 'lan'
+  plan.low.find((p) => p.id === 'ap')!.up = 'w1'
+  assert.equal(planRefusal(plan), null)
+  applyPlan(l, plan)
+  const up = (id: string) => l.devices.find((d) => d.id === id)!.uplinks
+  const second = l.devices.find((d) => d.name === 'Firewall 2')!
+  assert.deepEqual([up('core'), up('lan'), up('a'), up('ap')], [['fw', second.id], ['core'], ['lan'], ['w1']])
+  assert.deepEqual(l.pairs.map((p) => [p.primary, p.standby]), [['fw', second.id]])
+  // The box that was only a gateway is the firewall now
+  assert.deepEqual([l.devices.some((d) => d.id === 'g'), l.devices.find((d) => d.id === 'fw')!.addresses], [false, ['192.168.20.1']])
+  // Read again, it is the same plan, and saving that changes nothing
+  const again = readPlan(l), before = JSON.stringify(l)
+  assert.deepEqual([again.core?.id, again.main.map((m) => m.id), again.standby?.id], ['core', ['lan', 'w1', 'w2'], second.id])
+  applyPlan(l, again)
+  assert.equal(JSON.stringify(l), before)
+  // What cables say already isn't drawn twice
+  const told = toldLinks(l).length
+  const [p, q] = [l.devices.find((d) => d.id === 'core')!, l.devices.find((d) => d.id === 'lan')!]
+  l.links.push({ id: 'k', a: { device: 'core', port: p.ports[0].id }, b: { device: 'lan', port: q.ports[0].id }, label: '', lacp: false, auto: true })
+  assert.equal(toldLinks(l).length, told - 1)
+  again.low.find((x) => x.id === 'a')!.up = 'a'
+  assert.ok(planRefusal(again))
+  removeDevice(l, 'lan')
+  assert.deepEqual(up('a'), [])
+})
+
+test('what a VLAN is for, where it comes from and its port', () => {
+  const l = lab()
+  l.links = []
+  const p = (name: string, untagged: string | null): Port => ({ ...newPort(name), untagged })
+  l.devices = [newDevice('router', { id: 'fw', name: 'fw', ip: '192.168.1.1' }), newDevice('router', { id: 'g', name: '192.168.20.1', ip: '192.168.20.1' }), newDevice('switch', { id: 's', name: 's', ports: [p('5', 'iot')] })]
+  const subnets = ['192.168.1', '192.168.20', '192.168.30'].map((n): Subnet => ({ cidr: `${n}.0/24`, vlan: null, gateway: `${n}.1`, name: '', how: '', sure: true, scanned: null }))
+  assert.equal(mainWall(l)?.id, 'fw')
+  const stray = strayGateways(l)
+  assert.deepEqual(stray.map((d) => d.id), ['g'])
+  l.networks[1].source = 'g'
+  foldGateways(l, l.devices[0], stray)
+  Object.assign(l.networks[1], { port: 'X2' })
+  const all = lanes(l, subnets)
+  assert.deepEqual(all.map((x) => [x.vlan, x.from?.id, x.port, x.sure]), [[10, 'fw', '', true], [20, 'fw', 'X2', true], [null, 'fw', '', false]])
+  assert.deepEqual([lanesOn(l, all, 'fw').length, lanesOn(l, all, 's').map((x) => x.vlan)], [3, [20]])
+  removeDevice(l, 'fw')
+  assert.equal(l.networks[1].source, null)
 })

@@ -100,12 +100,19 @@ def _combine(doc: dict, main: str, ips: set[str]) -> None:
     busy = {k[e]["device"] for k in doc["links"] for e in "ab"} | {p[k] for p in doc["pairs"] for k in ("primary", "standby")} \
         | {d["parent"] for d in doc["devices"]} | set(db.switch_communities())
     here = device[main]
+    gone = set()
     for d in list(doc["devices"]):
         if d["id"] == main or d["ip"] not in ips:
             continue
         plain = d["kind"] in ("router", "other", "server") and d["name"] in (d["ip"], f"Router {d['ip']}") and not (d["notes"] or d["rack"] or d["parent"] or d["type"])
         if plain and d["id"] not in busy:
             doc["devices"].remove(d)
+            gone.add(d["id"])
+    # What the user told about those boxes is about this device
+    for n in doc["networks"]:
+        n["source"] = main if n["source"] in gone else n["source"]
+    for d in doc["devices"]:
+        d["uplinks"] = [u for u in dict.fromkeys(main if u in gone else u for u in d["uplinks"]) if u != d["id"]]
     taken = {d["ip"] for d in doc["devices"]} | {ip for d in doc["devices"] if d["id"] != main for ip in d["addresses"]}
     here["addresses"] = sorted({*here["addresses"], *ips} - taken, key=lambda ip: tuple(map(int, ip.split("."))))[:500]
 
@@ -265,6 +272,21 @@ def tree(doc: dict) -> dict:
         if at and not near[i]:
             near[at[0]].append((at[1], i, None))
             near[i].append((None, at[0], at[1]))
+
+    # As the user told, where the cables don't connect the two already
+    group = {i: i for i in device}
+
+    def top(i: str) -> str:
+        while group[i] != i:
+            i = group[i]
+        return i
+    for i, ends in near.items():
+        for _, far, _ in ends:
+            group[top(i)] = top(far)
+    told = [(i, u) for i, d in device.items() for u in d["uplinks"] if u in device and top(i) != top(u)]
+    for i, u in told:
+        near[u].append((None, i, None))
+        near[i].append((None, u, None))
 
     def vlans(p: dict | None) -> dict:
         if not p:

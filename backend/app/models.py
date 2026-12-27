@@ -48,6 +48,9 @@ class Network(Strict):
     vlan: Annotated[int, Field(ge=1, le=4094)] | None = None
     subnet: Annotated[str, AfterValidator(_subnet)] = ""
     color: Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")]
+    # The device it comes from and its port there, as the user told
+    source: Id | None = None
+    port: Annotated[str, Field(max_length=60)] = ""
 
 
 class Port(Strict):
@@ -106,6 +109,8 @@ class Device(Strict):
     os: Short = ""
     url: Annotated[Short, AfterValidator(_url)] = ""
     notes: Annotated[str, Field(max_length=10000)] = ""
+    # What it is plugged into, as the user told; a cable that is known says more
+    uplinks: Annotated[list[Id], Field(max_length=8)] = []
     parent: Id | None = None
     x: Annotated[float, Field(allow_inf_nan=False)] = 0
     y: Annotated[float, Field(allow_inf_nan=False)] = 0
@@ -171,6 +176,8 @@ class Lab(Strict):
             raise ValueError("a device has a type that does not exist")
         networks = {n.id for n in self.networks}
         devices = {d.id: d for d in self.devices}
+        if not devices.keys() >= {n.source for n in self.networks if n.source}:
+            raise ValueError("a VLAN comes from a device that does not exist")
         ports = {}
         for d in self.devices:
             _unique([p.id for p in d.ports], f"port on {d.name}")
@@ -178,6 +185,8 @@ class Lab(Strict):
                 ports[d.id, p.id] = p
                 if not networks.issuperset([*p.tagged, *([p.untagged] if p.untagged else [])]):
                     raise ValueError(f"{d.name} port {p.name} uses a network that does not exist")
+            if not devices.keys() >= set(d.uplinks) or d.id in d.uplinks:
+                raise ValueError(f"{d.name} is plugged into a device that does not exist, or into itself")
             seen, up = {d.id}, d.parent
             while up:
                 if up not in devices:

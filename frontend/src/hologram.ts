@@ -33,7 +33,7 @@ export interface Look {
   shown?: Set<string> | null
 }
 /** What the pointer is on. */
-export interface Under { node?: string; edge?: Edge; host?: { id: number; name: string; ip: string; kind: Kind } }
+export interface Under { node?: string; edge?: Edge }
 export interface Hologram { show: (look: Look) => void; reset: () => void; run: (on: boolean) => void; stop: () => void
   /** From where it is looked at, to go on from there in the next one. */
   view: () => View }
@@ -48,10 +48,6 @@ function shade<T extends BufferGeometry>(g: T): T {
   return g
 }
 const solid = (opacity: number, color: string) => new MeshBasicMaterial({ color, opacity, transparent: true, vertexColors: true })
-const BLOCKS: Partial<Record<Kind, () => BufferGeometry>> = {
-  pc: () => new BoxGeometry(0.58, 0.46, 0.14), server: () => new BoxGeometry(0.4, 0.8, 0.46), nas: () => new BoxGeometry(0.4, 0.42, 0.4), phone: () => new BoxGeometry(0.26, 0.48, 0.08),
-  printer: () => new BoxGeometry(0.5, 0.24, 0.4), camera: () => new CylinderGeometry(0.12, 0.17, 0.32, 14), ap: () => new CylinderGeometry(0.26, 0.26, 0.1, 18),
-}
 const wire = (opacity: number, color = HOLO) => new LineBasicMaterial({ color, opacity, transparent: true, blending: AdditiveBlending, depthWrite: false })
 
 /** Where a port is on the front of its device: a switch has two rows, odd ports above. */
@@ -125,18 +121,6 @@ export function createHologram(host: HTMLElement, g: Graph, on: { pick: (node: s
       base.userData.node = n.id
       hit.push(base)
       group.add(base, new LineSegments(new EdgesGeometry(slab), wire(1, tint)))
-      const { cols, space, hosts } = n.land
-      const rows = Math.ceil(hosts.length / cols)
-      for (const kind of new Set(hosts.map((h) => h.kind))) {
-        const shape = shade((BLOCKS[kind] ?? (() => new BoxGeometry(0.34, 0.34, 0.34)))())
-        shape.computeBoundingBox()
-        const mine = hosts.flatMap((h, i) => (h.kind === kind ? [{ h, i }] : []))
-        const blocks = new InstancedMesh(shape, solid(1, `#${new Color(tint).lerp(new Color('#ffffff'), 0.3).getHexString()}`), mine.length)
-        mine.forEach(({ i }, k) => blocks.setMatrixAt(k, new Matrix4().makeTranslation((i % cols - (cols - 1) / 2) * space, n.h / 2 - shape.boundingBox!.min.y + 0.03, (Math.floor(i / cols) - (rows - 1) / 2) * space)))
-        blocks.userData = { node: n.id, hosts: mine.map(({ h }) => h) }
-        hit.push(blocks)
-        group.add(blocks)
-      }
       done()
       continue
     }
@@ -301,10 +285,7 @@ export function createHologram(host: HTMLElement, g: Graph, on: { pick: (node: s
   const under = (e: PointerEvent) => {
     const b = host.getBoundingClientRect()
     ray.setFromCamera(new Vector2(((e.clientX - b.left) / W) * 2 - 1, 1 - ((e.clientY - b.top) / H) * 2), camera)
-    const found = ray.intersectObjects(hit).map((h): Under => {
-      const u = h.object.userData as Under & { hosts?: Under['host'][] }
-      return u.hosts ? { node: u.node, host: u.hosts[h.instanceId ?? 0] } : u
-    })
+    const found = ray.intersectObjects(hit).map((h) => h.object.userData as Under)
     return found.find((u) => u.node) ?? found[0]
   }
   const point = (u: Under | undefined, e: PointerEvent) => {

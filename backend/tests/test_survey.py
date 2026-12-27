@@ -285,3 +285,27 @@ def test_asks_what_a_device_is(monkeypatch):
     assert answers(about | two) is None  # a server with Docker, say
     assert answers(about | two | {survey.SYSTEM + (1, 0): b"SonicWALL"})["kind"] == "router"
     assert answers(about | {switches.BASE_PORT + (i,): i for i in range(1, 9)})["kind"] == "switch"
+
+
+def test_what_the_user_told_about_the_build(client):  # noqa: F811
+    from app import survey
+    from app.models import Lab
+    box = lambda i, kind, ip="", **more: {"id": i, "kind": kind, "name": ip or i, "ip": ip} | more  # noqa: E731
+    lab = {"networks": [{"id": "v", "name": "Cameras", "vlan": 140, "color": "#112233", "source": "g", "port": "X2"}], "devices": [
+        box("net", "internet"), box("fw", "router", uplinks=["net"]), box("g", "router", "192.168.40.1"),
+        box("core", "switch", uplinks=["g"]), box("wifi", "switch", uplinks=["core"]), box("ap", "ap", uplinks=["wifi"])]}
+    doc = Lab.model_validate(lab).model_dump()
+    survey._combine(doc, "fw", {"192.168.40.1"})
+    doc = Lab.model_validate(doc).model_dump()
+    device = {d["id"]: d for d in doc["devices"]}
+    assert "g" not in device and device["fw"]["addresses"] == ["192.168.40.1"]
+    assert doc["networks"][0]["source"] == "fw" and device["core"]["uplinks"] == ["fw"]
+    way, nodes = [], survey.tree(doc)["roots"]
+    assert len(nodes) == 1
+    while nodes:
+        way.append(nodes[0]["id"])
+        nodes = nodes[0]["children"]
+    assert way == ["net", "fw", "core", "wifi", "ap"]
+    for wrong in ({"networks": [lab["networks"][0] | {"source": "gone"}]}, {"devices": [box("a", "switch", uplinks=["a"])], "networks": []}):
+        with pytest.raises(ValueError):
+            Lab.model_validate(lab | wrong)
