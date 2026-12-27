@@ -1,0 +1,209 @@
+import asyncio
+import copy
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app import auth, checker, db, identify, probe, scanner
+from app.main import app
+
+NET = {"id": "n1", "name": "LAN", "vlan": 10, "subnet": "192.168.1.0/24", "color": "#58a6ff"}
+
+
+def device(id, **extra):
+    ports = [{"id": "p1", "name": "1", "untagged": "n1"}, {"id": "p2", "name": "2"}, {"id": "w", "name": "wifi", "type": "wifi"}]
+    return {"id": id, "kind": "switch", "name": id, "ports": ports, **extra}
+
+
+def link(id, a, b):
+    return {"id": id, "a": dict(zip(("device", "port"), a)), "b": dict(zip(("device", "port"), b))}
+
+
+LAB = {"networks": [NET], "devices": [device("a"), device("b"), device("c")], "links": [link("l1", ("a", "p1"), ("b", "p1"))]}
+
+
+@pytest.fixture
+def anon(tmp_path, monkeypatch):
+    monkeypatch.setattr(db, "DB_PATH", tmp_path / "t.db")
+    auth._failures.clear()
+    checker.statuses.clear()
+    with TestClient(app) as c:
+        yield c
+
+
+@pytest.fixture
+def client(anon):
+    assert anon.post("/api/setup", json={"password": "correct horse"}).status_code == 200
+    return anon
+
+
+def test_everything_needs_a_login(anon):
+    for method, path in [("GET", "/api/lab"), ("PUT", "/api/lab"), ("GET", "/api/status"), ("GET", "/api/scan"), ("GET", "/api/networks"),
+                         ("POST", "/api/scan"), ("DELETE", "/api/scan"), ("GET", "/api/discovered"),
+                         ("PATCH", "/api/discovered/1")]:
+        assert anon.request(method, path, json={}).status_code == 401, path
+
+
+def test_setup_works_once_and_login_logout(client):
+    assert client.post("/api/setup", json={"password": "another one"}).status_code == 409
+    client.post("/api/logout")
+    assert client.get("/api/lab").status_code == 401
+    assert client.post("/api/login", json={"password": "another one"}).status_code == 401
+    assert client.post("/api/login", json={"password": "correct horse"}).status_code == 200
+    assert client.get("/api/lab").status_code == 200
+
+
+def test_login_is_rate_limited(client):
+    for _ in range(auth.MAX_FAILURES):
+        assert client.post("/api/login", json={"password": "x"}).status_code == 401
+    assert client.post("/api/login", json={"password": "correct horse"}).status_code == 429
+
+
+def test_save_and_conflict(client):
+    rev = client.get("/api/lab").json()["rev"]
+    r = client.put("/api/lab", json={"rev": rev, "doc": LAB})
+    assert r.status_code == 200, r.text
+    assert client.put("/api/lab", json={"rev": rev, "doc": LAB}).status_code == 409
+    got = client.get("/api/lab").json()
+    assert got["rev"] == r.json()["rev"] and len(got["doc"]["devices"]) == 3
+
+
+def _set(path, value):
+    def change(lab):
+        *keys, last = path
+        for k in keys:
+            lab = lab[k]
+        lab[last] = value
+    return change
+
+
+@pytest.mark.parametrize("change", [
+    _set(["devices", 0, "url"], "javascript:alert(1)"),
+    _set(["devices", 0, "ip"], "-c 5"),
+    _set(["devices", 0, "parent"], "nope"),
+    _set(["devices", 2, "parent"], "c"),
+    _set(["networks"], []),
+    lambda lab: lab["links"].append(link("l2", ("a", "p1"), ("c", "p1"))),
+    lambda lab: lab["links"].append(link("l2", ("a", "w"), ("c", "p1"))),
+    lambda lab: lab["links"].append(link("l2", ("a", "p2"), ("a", "p1"))),
+    lambda lab: lab["links"].append(link("l2", ("a", "zz"), ("c", "p1"))),
+], ids=["js-url", "ip", "no-parent", "own-parent", "missing-network", "two-cables", "wifi-to-wire", "self", "no-port"])
+def test_bad_labs_are_refused(client, change):
+    lab = copy.deepcopy(LAB)
+    change(lab)
+    assert client.put("/api/lab", json={"rev": 1, "doc": lab}).status_code == 422
+
+
+def test_wifi_port_takes_many_links(client):
+    lab = copy.deepcopy(LAB)
+    lab["links"] += [link("l2", ("a", "w"), ("b", "w")), link("l3", ("a", "w"), ("c", "w"))]
+    assert client.put("/api/lab", json={"rev": 1, "doc": lab}).status_code == 200
+
+
+def test_checker_reports_up_and_down():
+    async def go():
+        server = await asyncio.start_server(lambda r, w: w.close(), "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        up = await checker._check(("127.0.0.1", "tcp", port))
+        server.close()
+        await server.wait_closed()
+        return up, await checker._check(("127.0.0.1", "tcp", port)), await checker._check(("127.0.0.1", "ping", None))
+    up, down, ping = asyncio.run(go())
+    assert up is not None and down is None and ping is not None
+
+
+def test_status_follows_the_lab(client):
+    lab = copy.deepcopy(LAB)
+    lab["devices"][0] |= {"ip": "127.0.0.1", "check": {"method": "ping"}}
+    client.put("/api/lab", json={"rev": 1, "doc": lab})
+    end = time.time() + 10
+    while time.time() < end and "a" not in client.get("/api/status").json():
+        time.sleep(0.1)
+    assert client.get("/api/status").json()["a"]["up"] is True
+
+
+@pytest.mark.parametrize("cidr", ["8.8.8.0/24", "10.0.0.0/16", "nonsense", "::1/128", " , ", "10.0.0.0/22, 10.1.0.0/24"])
+def test_scan_ranges_refused(client, cidr):
+    assert client.post("/api/scan", json={"cidr": cidr}).status_code == 400
+
+
+def test_scan_finds_this_machine(client):
+    assert client.post("/api/scan", json={"cidr": "127.0.0.1/32"}).status_code == 200
+    end = time.time() + 20
+    while time.time() < end and client.get("/api/scan").json()["running"]:
+        time.sleep(0.1)
+    hosts = client.get("/api/discovered").json()
+    assert [h["ip"] for h in hosts] == ["127.0.0.1"]
+    assert client.patch(f"/api/discovered/{hosts[0]['id']}", json={"hidden": True}).status_code == 200
+    assert client.get("/api/discovered").json()[0]["hidden"] is True
+
+
+def test_scan_can_be_stopped(client):
+    client.post("/api/scan", json={"cidr": "127.0.0.0/24"})
+    assert client.delete("/api/scan").json()["running"] is False
+
+
+def test_rescan_keeps_one_row_per_host(client):
+    host = {"ip": "10.0.0.5", "mac": "", "maker": "", "hostname": "nas", "services": [], "kind": "nas"}
+    db.upsert_discovered(host)
+    db.upsert_discovered({**host, "mac": "aa:bb:cc:dd:ee:ff"})
+    db.upsert_discovered({**host, "mac": "aa:bb:cc:dd:ee:ff", "ip": "10.0.0.9", "hostname": ""})
+    [row] = client.get("/api/discovered").json()
+    assert (row["ip"], row["hostname"]) == ("10.0.0.9", "nas")
+
+
+def test_arp_table():
+    text = "IP HW Flags MAC Mask Dev\n10.0.0.1 0x1 0x2 AA:BB:CC:DD:EE:FF * eth0\n10.0.0.2 0x1 0x0 00:00:00:00:00:00 * eth0\n"
+    assert scanner.arp_table(text) == {"10.0.0.1": "aa:bb:cc:dd:ee:ff"}
+
+
+def test_several_ranges():
+    shown, ips = scanner.parse_ranges("192.168.1.7/30, 10.0.0.1/32 192.168.1.4/30")
+    assert shown == "192.168.1.4/30, 10.0.0.1/32, 192.168.1.4/30"
+    assert ips == ["192.168.1.5", "192.168.1.6", "10.0.0.1"]
+
+
+def test_networks_include_other_routers_but_not_the_providers(client, monkeypatch):
+    async def routers():
+        return ["192.168.2.1", "192.168.0.1", "10.20.30.1", "192.168.77.1"]
+    monkeypatch.setattr(probe, "routers_on_the_way", routers)
+    monkeypatch.setattr(scanner, "suggested_range", lambda: "192.168.2.0/24")
+    assert client.get("/api/networks").json() == [
+        {"cidr": "192.168.2.0/24", "router": "192.168.2.1"}, {"cidr": "192.168.0.0/24", "router": "192.168.0.1"}]
+
+
+def test_host_that_only_answers_arp_is_found(client, monkeypatch):
+    async def silent(*_):
+        return None
+    monkeypatch.setattr(probe, "ping", silent)
+    monkeypatch.setattr(probe, "tcp", silent)
+    monkeypatch.setattr(scanner, "ARP_SETTLE", 0)
+    monkeypatch.setattr(scanner, "arp_table", lambda: {"127.0.0.5": "b2:00:00:00:00:01"})
+    client.post("/api/scan", json={"cidr": "127.0.0.4/30"})
+    end = time.time() + 15
+    while time.time() < end and client.get("/api/scan").json()["running"]:
+        time.sleep(0.1)
+    [host] = client.get("/api/discovered").json()
+    assert (host["ip"], host["kind"], host["maker"]) == ("127.0.0.5", "phone", "Private (random) MAC")
+
+
+def test_name_answers():
+    question = b"\x011\x07in-addr\x04arpa\0" + b"\0\x0c\0\x01"
+    header = b"\0\x01\x84\0\0\x01\0\x01\0\0\0\0"
+    answer = b"\xc0\x0c\0\x0c\0\x01\0\0\0\x0a\0\x0b\x03nas\x05local\0"
+    assert identify.parse_ptr(header + question + answer) == "nas.local"
+    with pytest.raises(ValueError):  # a pointer to itself must not loop
+        identify.parse_ptr(header + b"\xc0\x0c" + b"\0" * 20)
+    names = b"WORKGROUP      \0\x84\0" + b"DESKTOP-1      \0\x04\0"
+    assert identify.parse_netbios(b"\0" * 56 + b"\x02" + names) == "DESKTOP-1"
+
+
+def test_old_database_gets_the_new_column(tmp_path, monkeypatch):
+    monkeypatch.setattr(db, "DB_PATH", tmp_path / "old.db")
+    with db.connect() as con:
+        con.executescript(db.SCHEMA)
+        con.execute("INSERT INTO discovered (ip, last_seen) VALUES ('10.0.0.1', 1)")
+    db.init()
+    db.init()
+    assert db.list_discovered()[0]["maker"] == ""

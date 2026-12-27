@@ -1,1 +1,63 @@
-# labmap
+# LabMap
+
+A self-hosted map of your homelab: a diagram that knows ports and VLANs, an inventory, a network scan and live status.
+
+## What it does
+
+- **Diagram**: add devices, drag cables from port to port, undo/redo, automatic arranging, PNG export, JSON backup
+- **Ports and VLANs**: speed, untagged network and tagged VLANs per port. Cables take the network's colour, get thicker with speed, and trunks are drawn double
+- **VMs and containers** inside the device they run on
+- **Inventory**: search, sort, and a list of problems (duplicate IPs, wrong subnet, VLAN mismatch)
+- **Discover**: scans private ranges with ping, TCP and ARP, without root or nmap. Finds the networks of routers further up too
+- **Status**: ping, TCP, HTTP or HTTPS check per device
+- **Login**: one password, chosen on the first visit
+
+## Start
+
+You need Python 3.12+ (3.11 also works) and Node 18+.
+
+```bash
+./start.sh
+```
+
+Open http://127.0.0.1:8420 and choose a password. `HOST=0.0.0.0 ./start.sh` opens it to your network;
+set the password right away then, because the first visitor chooses it.
+
+With Docker: `docker compose up -d --build`
+
+## Develop
+
+```bash
+cd backend && .venv/bin/pip install -r requirements-dev.txt && .venv/bin/pytest
+cd frontend && npm test
+```
+
+For live reload, run the backend as above and `npm run dev` in `frontend/`.
+
+| Path | What |
+|---|---|
+| `backend/app/models.py` | The lab document and its rules |
+| `backend/app/db.py` | SQLite; the lab is one JSON document with a revision number |
+| `backend/app/scanner.py`, `checker.py`, `probe.py` | Scan, status checks, and the probes both use |
+| `frontend/src/model.ts` | The same rules in the browser, and the problem finder |
+| `frontend/src/store.ts` | State, undo/redo, autosave |
+| `frontend/src/Diagram.tsx`, `Panel.tsx`, `Inventory.tsx`, `Discover.tsx` | The views |
+
+## Settings
+
+| Variable | Default | |
+|---|---|---|
+| `LABMAP_DB` | `data/labmap.db` | Where the database is |
+| `LABMAP_CHECK_INTERVAL` | `60` | Seconds between checks of a device |
+| `HOST`, `PORT` | `127.0.0.1`, `8420` | For `start.sh` (Docker: `PORT` only) |
+
+## Limits
+
+- A scan only sees devices that are awake and reachable. Behind several routers, tick the other networks under Discover;
+  devices behind a router *further down* can't be reached, so run LabMap there. Guest Wi-Fi usually hides devices from each other.
+- Opening Discover sends four pings towards 1.1.1.1 to find the routers on the way.
+- Makers' names come from the `ieee-data` package (`/usr/share/ieee-data/oui.csv`), when it is installed.
+- IPv4 only. MAC addresses are found only for devices in the same network segment.
+- There is no HTTPS built in; put a reverse proxy in front before using it outside your own network.
+- Forgot the password? Stop LabMap and run
+  `sqlite3 data/labmap.db "DELETE FROM settings; DELETE FROM sessions"`, then choose a new one. Your lab stays.

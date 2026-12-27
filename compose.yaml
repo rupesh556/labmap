@@ -1,0 +1,15 @@
+services:
+  labmap:
+    build: .
+    restart: unless-stopped
+    # The host's network lets scans see MAC addresses (Linux only). On Docker Desktop, or if you
+    # don't need them, delete this line and use:  ports: ["8420:8420"]
+    network_mode: host
+    environment:
+      PORT: 8420
+      LABMAP_CHECK_INTERVAL: 60 # seconds between status checks
+    volumes:
+      - labmap-data:/data
+
+volumes:
+  labmap-data:
