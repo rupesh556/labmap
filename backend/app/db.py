@@ -13,6 +13,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS lab (id INTEGER PRIMARY KEY CHECK (id = 1), rev INTEGER NOT NULL, doc TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, expires REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS switches (device_id TEXT PRIMARY KEY, community TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS discovered (
     id INTEGER PRIMARY KEY,
     ip TEXT NOT NULL,
@@ -25,7 +26,7 @@ CREATE TABLE IF NOT EXISTS discovered (
 );
 """
 
-EMPTY_LAB = {"networks": [], "devices": [], "links": []}
+EMPTY_LAB = {"networks": [], "devices": [], "links": [], "racks": []}
 
 
 @contextmanager
@@ -45,7 +46,10 @@ def init() -> None:
         con.executescript(SCHEMA)
         if "maker" not in [c["name"] for c in con.execute("PRAGMA table_info(discovered)")]:
             con.execute("ALTER TABLE discovered ADD COLUMN maker TEXT NOT NULL DEFAULT ''")
-        con.execute("INSERT OR IGNORE INTO lab VALUES (1, 1, ?)", (json.dumps(EMPTY_LAB),))
+        if "user_rev" not in [c["name"] for c in con.execute("PRAGMA table_info(lab)")]:
+            con.execute("ALTER TABLE lab ADD COLUMN user_rev INTEGER NOT NULL DEFAULT 1")
+            con.execute("UPDATE lab SET user_rev = rev")
+        con.execute("INSERT OR IGNORE INTO lab VALUES (1, 1, ?, 1)", (json.dumps(EMPTY_LAB),))
 
 
 def load_lab() -> tuple[int, dict]:
@@ -55,10 +59,35 @@ def load_lab() -> tuple[int, dict]:
 
 
 def save_lab(rev: int, doc: dict) -> int | None:
-    """Returns the new revision, or None when somebody else saved since `rev`."""
+    """Returns the new revision, or None when somebody else saved since `rev`.
+
+    What the switches changed since then is no conflict: they are read again after a save.
+    """
     with connect() as con:
-        cur = con.execute("UPDATE lab SET rev = rev + 1, doc = ? WHERE rev = ?", (json.dumps(doc), rev))
-    return rev + 1 if cur.rowcount else None
+        row = con.execute(
+            "UPDATE lab SET rev = rev + 1, user_rev = rev + 1, doc = ? WHERE ? BETWEEN user_rev AND rev RETURNING rev",
+            (json.dumps(doc), rev),
+        ).fetchall()
+    return row[0]["rev"] if row else None
+
+
+def save_synced(rev: int, doc: dict) -> bool:
+    """Saves what a switch changed, if the lab is still at `rev`."""
+    with connect() as con:
+        return con.execute("UPDATE lab SET rev = rev + 1, doc = ? WHERE rev = ?", (json.dumps(doc), rev)).rowcount > 0
+
+
+def switch_communities() -> dict[str, str]:
+    with connect() as con:
+        return {r["device_id"]: r["community"] for r in con.execute("SELECT * FROM switches")}
+
+
+def set_switch(device_id: str, community: str | None) -> None:
+    with connect() as con:
+        if community is None:
+            con.execute("DELETE FROM switches WHERE device_id = ?", (device_id,))
+        else:
+            con.execute("INSERT OR REPLACE INTO switches VALUES (?, ?)", (device_id, community))
 
 
 def upsert_discovered(host: dict) -> None:

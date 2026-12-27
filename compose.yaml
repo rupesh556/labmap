@@ -8,6 +8,7 @@ services:
     environment:
       PORT: 8420
       LABMAP_CHECK_INTERVAL: 60 # seconds between status checks
+      LABMAP_SYNC_INTERVAL: 60 # seconds between reads of a followed switch
     volumes:
       - labmap-data:/data
 

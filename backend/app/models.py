@@ -1,4 +1,4 @@
-"""The lab document: networks (VLANs), devices with ports, and links between ports."""
+"""The lab document: networks (VLANs), devices with ports, links between ports, and racks."""
 
 import ipaddress
 import re
@@ -55,8 +55,25 @@ class Port(Strict):
     name: Annotated[str, Field(min_length=1, max_length=20)]
     type: Literal["rj45", "sfp", "wifi"] = "rj45"
     speed: Literal[100, 1000, 2500, 5000, 10000, 25000, 40000, 100000] = 1000
+    mode: Literal["access", "trunk"] = "access"
+    uplink: bool = False
     untagged: Id | None = None
     tagged: list[Id] = []
+    ifindex: int | None = None  # the real switch's number for this port, once it was read over SNMP
+
+    @model_validator(mode="before")
+    @classmethod
+    def mode_of_older_labs(cls, v):
+        # Labs saved before ports had a mode: tagged VLANs made a port a trunk
+        if isinstance(v, dict) and "mode" not in v and v.get("tagged"):
+            return {**v, "mode": "trunk"}
+        return v
+
+    @model_validator(mode="after")
+    def access_has_no_tags(self):
+        if self.mode == "access" and self.tagged:
+            raise ValueError(f"access port {self.name} can't have tagged VLANs")
+        return self
 
 
 class Check(Strict):
@@ -82,9 +99,13 @@ class Device(Strict):
     parent: Id | None = None
     x: Annotated[float, Field(allow_inf_nan=False)] = 0
     y: Annotated[float, Field(allow_inf_nan=False)] = 0
-    ports: Annotated[list[Port], Field(max_length=128)] = []
+    ports: Annotated[list[Port], Field(max_length=512)] = []
     services: Annotated[list[Service], Field(max_length=100)] = []
     check: Check = Check()
+    # Where it is mounted: u is the lowest unit it takes, counted from the bottom of the rack
+    rack: Id | None = None
+    u: Annotated[int, Field(ge=1, le=60)] = 1
+    height: Annotated[int, Field(ge=1, le=20)] = 1
 
 
 class End(Strict):
@@ -97,6 +118,14 @@ class Link(Strict):
     a: End
     b: End
     label: Short = ""
+    lacp: bool = False  # bonded with the other lacp cables between the same two devices
+    auto: bool = False  # drawn from what the switches report, and moved when they report something else
+
+
+class Rack(Strict):
+    id: Id
+    name: Name
+    units: Annotated[int, Field(ge=1, le=60)] = 12
 
 
 def _unique(ids: list[str], what: str) -> None:
@@ -108,12 +137,14 @@ class Lab(Strict):
     networks: Annotated[list[Network], Field(max_length=500)] = []
     devices: Annotated[list[Device], Field(max_length=2000)] = []
     links: Annotated[list[Link], Field(max_length=5000)] = []
+    racks: Annotated[list[Rack], Field(max_length=100)] = []
 
     @model_validator(mode="after")
     def references_hold(self):
         _unique([n.id for n in self.networks], "network")
         _unique([d.id for d in self.devices], "device")
         _unique([k.id for k in self.links], "link")
+        _unique([r.id for r in self.racks], "rack")
         networks = {n.id for n in self.networks}
         devices = {d.id: d for d in self.devices}
         ports = {}
@@ -131,6 +162,22 @@ class Lab(Strict):
                     raise ValueError(f"{d.name} runs on itself")
                 seen.add(up)
                 up = devices[up].parent
+
+        racks = {r.id: r for r in self.racks}
+        slots = set()
+        for d in self.devices:
+            if not d.rack:
+                continue
+            if d.rack not in racks:
+                raise ValueError(f"{d.name} is in a rack that does not exist")
+            if d.parent:
+                raise ValueError(f"{d.name} runs inside another device and can't be in a rack")
+            if d.u + d.height - 1 > racks[d.rack].units:
+                raise ValueError(f"{d.name} does not fit in rack {racks[d.rack].name}")
+            for u in range(d.u, d.u + d.height):
+                if (d.rack, u) in slots:
+                    raise ValueError(f"two devices share unit {u} of rack {racks[d.rack].name}")
+                slots.add((d.rack, u))
 
         used = set()
         for link in self.links:

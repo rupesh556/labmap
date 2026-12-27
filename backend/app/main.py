@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Respons
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import auth, checker, db, scanner
+from . import auth, checker, db, scanner, switches
 from .models import Lab
 
 FRONTEND = Path(__file__).resolve().parents[2] / "frontend" / "dist"
@@ -16,11 +16,12 @@ FRONTEND = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     db.init()
-    task = asyncio.create_task(checker.run())
+    tasks = [asyncio.create_task(checker.run()), asyncio.create_task(switches.run())]
     yield
     await scanner.stop()
-    task.cancel()
-    await asyncio.gather(task, return_exceptions=True)
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
 
 
 app = FastAPI(title="LabMap", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -41,6 +42,10 @@ class SaveLab(BaseModel):
 
 class ScanRequest(BaseModel):
     cidr: Annotated[str, Field(max_length=200)]
+
+
+class SwitchLogin(BaseModel):
+    community: Annotated[str, Field(min_length=1, max_length=100)]
 
 
 class HostPatch(BaseModel):
@@ -84,12 +89,48 @@ def put_lab(body: SaveLab):
     rev = db.save_lab(body.rev, body.doc.model_dump())
     if rev is None:
         raise HTTPException(409, "The lab was changed in another window")
+    if rev > body.rev + 1:
+        switches.read_again_soon()  # this save has undone what they changed meanwhile
     return {"rev": rev}
 
 
 @api.get("/status")
 async def status():
     return {i: {k: v for k, v in s.items() if k != "target"} for i, s in list(checker.statuses.items())}
+
+
+@api.get("/sync")
+def sync_state():
+    return switches.state()
+
+
+async def _read_switch(device_id: str) -> dict:
+    _, doc = await asyncio.to_thread(db.load_lab)
+    target = (await asyncio.to_thread(switches.targets, doc)).get(device_id)
+    if not target:
+        raise HTTPException(404, "No such switch")
+    await switches.sync(device_id, *target)
+    return await asyncio.to_thread(switches.state)
+
+
+@api.put("/switches/{device_id}")
+async def connect_switch(device_id: str, body: SwitchLogin):
+    _, doc = await asyncio.to_thread(db.load_lab)
+    if not any(d["id"] == device_id for d in doc["devices"]):
+        raise HTTPException(404, "No such device")
+    await asyncio.to_thread(db.set_switch, device_id, body.community)
+    return await _read_switch(device_id)
+
+
+@api.post("/switches/{device_id}/read")
+async def read_switch(device_id: str):
+    return await _read_switch(device_id)
+
+
+@api.delete("/switches/{device_id}")
+def disconnect_switch(device_id: str):
+    db.set_switch(device_id, None)
+    return switches.state()
 
 
 @api.get("/scan")

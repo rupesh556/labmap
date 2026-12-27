@@ -4,19 +4,27 @@ export type Kind =
   | 'internet' | 'router' | 'switch' | 'ap' | 'server' | 'nas' | 'vm' | 'container'
   | 'pc' | 'phone' | 'printer' | 'camera' | 'iot' | 'ups' | 'other'
 export type PortType = 'rj45' | 'sfp' | 'wifi'
+export type PortMode = 'access' | 'trunk'
 export type CheckMethod = 'none' | 'ping' | 'tcp' | 'http' | 'https'
 
 export interface Network { id: string; name: string; vlan: number | null; subnet: string; color: string }
-export interface Port { id: string; name: string; type: PortType; speed: number; untagged: string | null; tagged: string[] }
+export interface Port { id: string; name: string; type: PortType; speed: number; mode: PortMode; uplink: boolean; untagged: string | null; tagged: string[]
+  /** The real switch's number for this port, once it was read over SNMP. */
+  ifindex: number | null }
 export interface Service { name: string; port: number }
 export interface Device {
   id: string; kind: Kind; name: string; ip: string; mac: string; model: string; os: string; url: string; notes: string
   parent: string | null; x: number; y: number; ports: Port[]; services: Service[]
   check: { method: CheckMethod; port: number | null }
+  /** Where it is mounted: u is the lowest unit it takes, counted from the bottom. */
+  rack: string | null; u: number; height: number
 }
+export interface Rack { id: string; name: string; units: number }
 export interface End { device: string; port: string }
-export interface Link { id: string; a: End; b: End; label: string }
-export interface Lab { networks: Network[]; devices: Device[]; links: Link[] }
+export interface Link { id: string; a: End; b: End; label: string; lacp: boolean
+  /** Drawn from what the switches report. */
+  auto: boolean }
+export interface Lab { networks: Network[]; devices: Device[]; links: Link[]; racks: Rack[] }
 
 export const KINDS: Record<Kind, { label: string; ports: string[]; wifi?: boolean }> = {
   internet: { label: 'Internet', ports: ['wan'] },
@@ -46,7 +54,7 @@ export function uid(): string {
 }
 
 export function newPort(name: string, type: PortType = 'rj45'): Port {
-  return { id: uid(), name, type, speed: 1000, untagged: null, tagged: [] }
+  return { id: uid(), name, type, speed: 1000, mode: 'access', uplink: false, untagged: null, tagged: [], ifindex: null }
 }
 
 export function newDevice(kind: Kind, over: Partial<Device> = {}): Device {
@@ -54,8 +62,30 @@ export function newDevice(kind: Kind, over: Partial<Device> = {}): Device {
   return {
     id: uid(), kind, name: t.label, ip: '', mac: '', model: '', os: '', url: '', notes: '', parent: null, x: 0, y: 0,
     ports: [...t.ports.map((n) => newPort(n)), ...(t.wifi ? [newPort('wifi', 'wifi')] : [])],
-    services: [], check: { method: 'none', port: null }, ...over,
+    services: [], check: { method: 'none', port: null }, rack: null, u: 1, height: 1, ...over,
   }
+}
+
+/** Fills in what labs and backups from older versions don't have. */
+export function normalize(doc: Lab): Lab {
+  return {
+    networks: doc.networks,
+    racks: doc.racks ?? [],
+    devices: doc.devices.map((d) => ({
+      ...d, rack: d.rack ?? null, u: d.u ?? 1, height: d.height ?? 1,
+      ports: d.ports.map((p) => ({ ...p, uplink: p.uplink ?? false, ifindex: p.ifindex ?? null, mode: p.mode ?? (p.tagged.length ? 'trunk' : 'access') })),
+    })),
+    links: doc.links.map((l) => ({ ...l, lacp: l.lacp ?? false, auto: l.auto ?? false })),
+  }
+}
+
+export const netLabel = (n: Network) => (n.vlan === null ? n.name : `${n.vlan} · ${n.name}`)
+
+export function addNetwork(lab: Lab, name: string, vlan: number | null): Network {
+  const color = NETWORK_COLORS.find((c) => !lab.networks.some((n) => n.color === c)) ?? NETWORK_COLORS[lab.networks.length % NETWORK_COLORS.length]
+  const n = { id: uid(), name, vlan, subnet: '', color }
+  lab.networks.push(n)
+  return n
 }
 
 export const findPort = (lab: Lab, e: End) =>
@@ -108,6 +138,7 @@ export function setParent(lab: Lab, id: string, parent: string | null): void {
   const d = lab.devices.find((x) => x.id === id)
   if (!d) return
   if (parent) {
+    d.rack = null
     lab.links = lab.links.filter((l) => l.a.device !== id && l.b.device !== id)
   } else {
     let host = lab.devices.find((x) => x.id === d.parent)
@@ -115,6 +146,117 @@ export function setParent(lab: Lab, id: string, parent: string | null): void {
     if (host) Object.assign(d, { x: host.x + 60, y: host.y + 220 })
   }
   d.parent = parent
+}
+
+// ---------- switch ports
+
+export function setMode(p: Port, mode: PortMode): void {
+  p.mode = mode
+  if (mode === 'access') p.tagged = []
+}
+
+/** The network a port is in without a tag: the VLAN of an access port, the native VLAN of a trunk. */
+export function setUntagged(p: Port, id: string | null): void {
+  p.untagged = id
+  p.tagged = p.tagged.filter((t) => t !== id)
+}
+
+/** Tagging a VLAN makes the port a trunk. */
+export function setTagged(p: Port, id: string, on: boolean): void {
+  if (!on) p.tagged = p.tagged.filter((t) => t !== id)
+  else if (p.untagged !== id && !p.tagged.includes(id)) {
+    p.mode = 'trunk'
+    p.tagged = [...p.tagged, id]
+  }
+}
+
+const numbered = (name: string) => {
+  const m = /^(.*?)(\d+)$/.exec(name)
+  return m && { prefix: m[1], n: Number(m[2]) }
+}
+
+/** "1-12, 15, SFP1-2" */
+export function portRanges(names: string[]): string {
+  const runs: { first: string; prefix: string | null; from: number; to: number }[] = []
+  for (const name of names) {
+    const x = numbered(name)
+    const last = runs[runs.length - 1]
+    if (x && last && last.prefix === x.prefix && last.to + 1 === x.n) last.to = x.n
+    else runs.push({ first: name, prefix: x ? x.prefix : null, from: x?.n ?? 0, to: x?.n ?? 0 })
+  }
+  return runs.map((r) => (r.to > r.from ? `${r.first}-${r.to}` : r.first)).join(', ')
+}
+
+/** The ports meant by "1-12, 15, SFP1-2", or the part that matches none. */
+export function pickPorts(ports: Port[], text: string): { ids: string[] } | { unknown: string } {
+  const ids = new Set<string>()
+  for (const part of text.split(',').map((s) => s.trim()).filter(Boolean)) {
+    const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
+    let found = ports.filter((p) => same(p.name, part))
+    const range = /^(.*?)(\d+)\s*-\s*(.*?)(\d+)$/.exec(part)
+    if (!found.length && range && (!range[3] || same(range[3], range[1])))
+      found = ports.filter((p) => {
+        const x = numbered(p.name)
+        return x && same(x.prefix, range[1]) && x.n >= Number(range[2]) && x.n <= Number(range[4])
+      })
+    if (!found.length) return { unknown: part }
+    for (const p of found) ids.add(p.id)
+  }
+  return { ids: [...ids] }
+}
+
+export interface PortPlan { rj45: number; sfp: number; rj45Speed: number; sfpSpeed: number }
+
+const surplus = (d: Device, plan: PortPlan) =>
+  (['rj45', 'sfp'] as const).flatMap((t) => d.ports.filter((p) => p.type === t).slice(plan[t]))
+
+/** How many cables `setWiredPorts` would remove. */
+export const cablesLost = (lab: Lab, d: Device, plan: PortPlan) =>
+  surplus(d, plan).filter((p) => linkAt(lab, { device: d.id, port: p.id })).length
+
+/** Gives a device this many RJ45 and SFP ports. The first ones stay as they are; the speeds are for new ports. */
+export function setWiredPorts(lab: Lab, id: string, plan: PortPlan): void {
+  const d = lab.devices.find((x) => x.id === id)
+  if (!d) return
+  for (const p of surplus(d, plan)) removePort(lab, { device: id, port: p.id })
+  for (const type of ['rj45', 'sfp'] as const) {
+    let n = 1
+    while (d.ports.filter((p) => p.type === type).length < plan[type]) {
+      const name = (type === 'sfp' ? 'SFP' : '') + n++
+      if (!d.ports.some((p) => p.name === name)) d.ports.push({ ...newPort(name, type), speed: plan[`${type}Speed`] })
+    }
+  }
+  const order = { rj45: 0, sfp: 1, wifi: 2 }
+  d.ports.sort((a, b) => order[a.type] - order[b.type])
+}
+
+/** Every cable between the same two devices as `link`, itself included. */
+export function parallelCables(lab: Lab, link: Link): Link[] {
+  const pair = (l: Link) => [l.a.device, l.b.device].sort().join()
+  return lab.links.filter((l) => pair(l) === pair(link) && findPort(lab, l.a)?.type !== 'wifi')
+}
+
+// ---------- racks
+
+/** Why the device can't go there, or null when it can. */
+export function rackRefusal(lab: Lab, id: string, rack: string, u: number, height: number): string | null {
+  const r = lab.racks.find((x) => x.id === rack)
+  if (!r) return 'That rack no longer exists'
+  if (u < 1 || u + height - 1 > r.units) return `It doesn't fit: ${r.name} has ${r.units} units`
+  const other = lab.devices.find((d) => d.id !== id && d.rack === rack && d.u < u + height && u < d.u + d.height)
+  return other ? `${other.name} is already there` : null
+}
+
+/** The lowest free place for a device of this height, or null when the rack is full. */
+export function freeUnit(lab: Lab, id: string, rack: string, height: number): number | null {
+  const units = lab.racks.find((r) => r.id === rack)?.units ?? 0
+  for (let u = 1; u <= units; u++) if (!rackRefusal(lab, id, rack, u, height)) return u
+  return null
+}
+
+export function removeRack(lab: Lab, id: string): void {
+  lab.racks = lab.racks.filter((r) => r.id !== id)
+  for (const d of lab.devices) if (d.rack === id) d.rack = null
 }
 
 const IP = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/
@@ -163,7 +305,7 @@ export function problems(lab: Lab): Problem[] {
   for (const d of lab.devices) {
     const ids = new Set(d.ports.map((p) => p.untagged).filter(Boolean))
     const nets = lab.networks.filter((n) => ids.has(n.id) && n.subnet)
-    const trunk = d.ports.some((p) => p.tagged.length)
+    const trunk = d.ports.some((p) => p.mode === 'trunk')
     if (d.ip && nets.length && !trunk && !nets.some((n) => inSubnet(d.ip, n.subnet)))
       found.push({ text: `${d.name}: ${d.ip} is outside ${nets.map((n) => `${n.name} (${n.subnet})`).join(', ')}`, device: d.id })
   }
@@ -175,6 +317,27 @@ export function problems(lab: Lab): Problem[] {
         text: `${name(l.a.device)} port ${a.name} is in ${netName(a.untagged)}, but ${name(l.b.device)} port ${b.name} is in ${netName(b.untagged)}`,
         link: l.id,
       })
+    if (!a || !b || a.type === 'wifi') continue
+    if (a.mode !== b.mode) {
+      // A PC or server on a trunk is fine: it just uses the untagged network. Between network gear it is a mistake.
+      const gear = [l.a, l.b].every((e) => ['switch', 'router'].includes(lab.devices.find((d) => d.id === e.device)!.kind))
+      if (gear)
+        found.push({ text: `${name(l.a.device)} port ${a.name} is ${a.mode}, but ${name(l.b.device)} port ${b.name} is ${b.mode}`, link: l.id })
+    } else if (a.mode === 'trunk') {
+      for (const [has, hasEnd, lacks, lacksEnd] of [[a, l.a, b, l.b], [b, l.b, a, l.a]] as const) {
+        const missing = has.tagged.filter((t) => !lacks.tagged.includes(t))
+        if (missing.length)
+          found.push({
+            text: `${name(hasEnd.device)} port ${has.name} tags ${missing.map(netName).join(', ')}, but ${name(lacksEnd.device)} port ${lacks.name} doesn't`,
+            link: l.id,
+          })
+      }
+    }
+    if (l.lacp && parallelCables(lab, l).filter((x) => x.lacp).length < 2)
+      found.push({ text: `The LACP bond between ${name(l.a.device)} and ${name(l.b.device)} has only one cable`, link: l.id })
   }
+  const tagged = new Set(lab.devices.flatMap((d) => d.ports.flatMap((p) => p.tagged)))
+  for (const n of lab.networks)
+    if (n.vlan === null && tagged.has(n.id)) found.push({ text: `${n.name} is tagged on a trunk, but has no VLAN number` })
   return found
 }

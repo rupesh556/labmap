@@ -1,10 +1,10 @@
 import { create } from 'zustand'
-import { api, ApiError, type Status } from './api'
-import { removeDevice, type Lab } from './model'
+import { api, ApiError, type Status, type Sync, type SyncState } from './api'
+import { normalize, removeDevice, type Lab, type Port } from './model'
 
 export type Selection = { type: 'device' | 'link'; id: string } | null
 export type SaveState = 'saved' | 'saving' | 'error' | 'conflict'
-export type View = 'diagram' | 'inventory' | 'discover'
+export type View = 'diagram' | 'ports' | 'racks' | 'inventory' | 'discover'
 
 interface Store {
   lab: Lab
@@ -14,10 +14,16 @@ interface Store {
   save: SaveState
   saveError: string
   statuses: Record<string, Status>
+  /** Devices that follow a real switch. */
+  syncs: Record<string, Sync>
+  /** Cables the switches report where the user has drawn another one. */
+  conflicts: string[]
   selected: Selection
   view: View
   toast: string
   load: () => Promise<void>
+  /** Takes in what the server read from the switches, and the lab when that changed it. */
+  applySync: (s: SyncState) => Promise<void>
   /** Every change goes through here: one call is one undo step. */
   change: (edit: (lab: Lab) => void) => void
   undo: () => void
@@ -69,12 +75,21 @@ export const useStore = create<Store>((set, get) => {
     saveSoon()
   }
   return {
-    lab: { networks: [], devices: [], links: [] },
-    rev: 0, past: [], future: [], save: 'saved', saveError: '', statuses: {}, selected: null, view: 'diagram', toast: '',
+    lab: { networks: [], devices: [], links: [], racks: [] },
+    rev: 0, past: [], future: [], save: 'saved', saveError: '', statuses: {}, syncs: {}, conflicts: [], selected: null, view: 'diagram', toast: '',
     load: async () => {
       const { rev, doc } = await api.getLab()
       clearTimeout(timer)
-      set({ rev, lab: doc, past: [], future: [], save: 'saved', saveError: '', selected: null })
+      set({ rev, lab: normalize(doc), past: [], future: [], save: 'saved', saveError: '', selected: null })
+    },
+    applySync: async ({ rev, switches, conflicts }) => {
+      set({ syncs: switches, conflicts })
+      // With unsaved work, wait: the save goes through, and the switches are read again after it
+      if (rev <= get().rev || get().save !== 'saved') return
+      const newer = await api.getLab()
+      if (newer.rev <= get().rev || get().save !== 'saved') return
+      const lab = normalize(newer.doc)
+      set({ rev: newer.rev, lab, past: [], future: [], selected: keepSelection(lab, get().selected) })
     },
     change: (edit) => {
       const { lab, past } = get()
@@ -99,6 +114,9 @@ export const useStore = create<Store>((set, get) => {
     },
   }
 })
+
+/** The real switch decides this port's mode, VLANs and speed. */
+export const isSynced = (sync: Sync | undefined, p: Port) => !!sync && p.ifindex !== null
 
 export function deleteSelected() {
   const { selected, change } = useStore.getState()

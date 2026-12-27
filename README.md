@@ -5,9 +5,13 @@ A self-hosted map of your homelab: a diagram that knows ports and VLANs, an inve
 ## What it does
 
 - **Diagram**: add devices, drag cables from port to port, undo/redo, automatic arranging, PNG export, JSON backup
-- **Ports and VLANs**: speed, untagged network and tagged VLANs per port. Cables take the network's colour, get thicker with speed, and trunks are drawn double
+- **Ports and VLANs**: every switch port with its mode (access or trunk), VLAN, tagged VLANs, speed, uplink mark and what is connected to it.
+  Change many ports at once ("1-12, 15"), and see per VLAN which ports are in it. Cables take the network's colour, get thicker with speed, and trunks are drawn double
+- **Follows real switches**: reads ports, VLANs and links of managed switches over SNMP, so a change on the switch shows up here by itself
+- **Cables between switches**: drawn automatically, port to port, and moved when the switches report another port
+- **Racks**: which device is in which unit
 - **VMs and containers** inside the device they run on
-- **Inventory**: search, sort, and a list of problems (duplicate IPs, wrong subnet, VLAN mismatch)
+- **Inventory**: search, sort, and a list of problems (duplicate IPs, wrong subnet, VLAN or trunk mismatch)
 - **Discover**: scans private ranges with ping, TCP and ARP, without root or nmap. Finds the networks of routers further up too
 - **Status**: ping, TCP, HTTP or HTTPS check per device
 - **Login**: one password, chosen on the first visit
@@ -25,6 +29,23 @@ set the password right away then, because the first visitor chooses it.
 
 With Docker: `docker compose up -d --build`
 
+## Follow a real switch
+
+LabMap only reads (SNMP v2c, GETBULK); it can't change anything on a switch.
+
+1. On the switch, turn on SNMP with a **read-only** community, and allow only the computer LabMap runs on. Turn on LLDP too, if the switch has it.
+2. In LabMap, add the switch and enter its IP address.
+3. Open **Ports**, choose the switch, press **Follow real switch** and enter the community.
+
+The switch then decides mode, VLANs and speed of its ports. Port names, uplink marks and cables you draw stay yours.
+
+Once two or more switches are followed, LabMap draws the cables between them. LLDP names both ports exactly. Without LLDP it works them out
+from the MAC addresses each port has seen, which has limits: a switch in between that LabMap doesn't follow stays unnoticed, and the cables
+of a LAG can't be told apart. A cable you drew yourself is never replaced; Ports tells you when the switches disagree with it.
+
+It uses the standard tables (IF-MIB, Q-BRIDGE-MIB, BRIDGE-MIB, IEEE8023-LAG-MIB, LLDP-MIB) and is tested against simulated switches.
+SNMP v2c isn't encrypted, and the community is stored readable in LabMap's database, so don't reuse a password for it.
+
 ## Develop
 
 ```bash
@@ -39,9 +60,10 @@ For live reload, run the backend as above and `npm run dev` in `frontend/`.
 | `backend/app/models.py` | The lab document and its rules |
 | `backend/app/db.py` | SQLite; the lab is one JSON document with a revision number |
 | `backend/app/scanner.py`, `checker.py`, `probe.py` | Scan, status checks, and the probes both use |
+| `backend/app/snmp.py`, `switches.py`, `cables.py` | SNMP reader, following switches, and finding the cables between them |
 | `frontend/src/model.ts` | The same rules in the browser, and the problem finder |
 | `frontend/src/store.ts` | State, undo/redo, autosave |
-| `frontend/src/Diagram.tsx`, `Panel.tsx`, `Inventory.tsx`, `Discover.tsx` | The views |
+| `frontend/src/Diagram.tsx`, `Ports.tsx`, `Racks.tsx`, `Panel.tsx`, `Inventory.tsx`, `Discover.tsx` | The views |
 
 ## Settings
 
@@ -49,6 +71,7 @@ For live reload, run the backend as above and `npm run dev` in `frontend/`.
 |---|---|---|
 | `LABMAP_DB` | `data/labmap.db` | Where the database is |
 | `LABMAP_CHECK_INTERVAL` | `60` | Seconds between checks of a device |
+| `LABMAP_SYNC_INTERVAL` | `60` | Seconds between reads of a followed switch (at least 15) |
 | `HOST`, `PORT` | `127.0.0.1`, `8420` | For `start.sh` (Docker: `PORT` only) |
 
 ## Limits
@@ -61,3 +84,8 @@ For live reload, run the backend as above and `npm run dev` in `frontend/`.
 - There is no HTTPS built in; put a reverse proxy in front before using it outside your own network.
 - Forgot the password? Stop LabMap and run
   `sqlite3 data/labmap.db "DELETE FROM settings; DELETE FROM sessions"`, then choose a new one. Your lab stays.
+
+## Thanks
+
+The ideas for port tables, racks and discovery come from [homelab-diagram](https://github.com/Goblinmine/homelab-diagram)
+and [homelable](https://github.com/Pouzor/homelable), both MIT licensed. LabMap has its own code.

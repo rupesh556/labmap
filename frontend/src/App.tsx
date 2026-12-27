@@ -1,11 +1,13 @@
 import { ReactFlowProvider } from '@xyflow/react'
-import { Compass, LogOut, Map, Redo2, Table2, Undo2 } from 'lucide-react'
+import { Compass, EthernetPort, LogOut, Map, Redo2, Server, Table2, Undo2 } from 'lucide-react'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { api, setLoggedOutHandler } from './api'
 import { Diagram } from './Diagram'
 import { Discover } from './Discover'
 import { Inventory } from './Inventory'
 import { Panel } from './Panel'
+import { PortsView } from './Ports'
+import { Racks } from './Racks'
 import { deleteSelected, useStore, type View } from './store'
 
 type Gate = 'loading' | 'setup' | 'login' | 'in' | 'offline'
@@ -84,6 +86,8 @@ function PasswordForm({ setup, onDone }: { setup: boolean; onDone: () => Promise
 
 const VIEWS: { id: View; label: string; Icon: typeof Map }[] = [
   { id: 'diagram', label: 'Diagram', Icon: Map },
+  { id: 'ports', label: 'Ports', Icon: EthernetPort },
+  { id: 'racks', label: 'Racks', Icon: Server },
   { id: 'inventory', label: 'Inventory', Icon: Table2 },
   { id: 'discover', label: 'Discover', Icon: Compass },
 ]
@@ -96,8 +100,11 @@ function Workspace({ onLogout }: { onLogout: () => void }) {
     let timer: ReturnType<typeof setTimeout>
     async function poll() {
       try {
-        const statuses = await api.status()
-        if (!stopped) useStore.setState({ statuses })
+        const [statuses, sync] = await Promise.all([api.status(), api.sync()])
+        if (!stopped) {
+          useStore.setState({ statuses })
+          await useStore.getState().applySync(sync)
+        }
       } catch { /* the save indicator reports a lost server */ }
       if (!stopped) timer = setTimeout(poll, 5000)
     }
@@ -146,6 +153,8 @@ function Workspace({ onLogout }: { onLogout: () => void }) {
       </header>
       <div className="body">
         {view === 'diagram' && <ReactFlowProvider><Diagram /></ReactFlowProvider>}
+        {view === 'ports' && <PortsView />}
+        {view === 'racks' && <Racks />}
         {view === 'inventory' && <Inventory />}
         {view === 'discover' && <Discover />}
         <Panel />

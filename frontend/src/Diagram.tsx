@@ -8,13 +8,15 @@ import { toPng } from 'html-to-image'
 import { Download, FileDown, FileUp, LayoutGrid } from 'lucide-react'
 import { memo, useEffect, useMemo, useRef, type ChangeEvent, type DragEvent } from 'react'
 import { KindIcon } from './icons'
-import { findPort, KIND_LIST, KINDS, linkAt, linkRefusal, networkOf, newDevice, speedLabel, uid, type Device, type Kind, type Lab, type Port } from './model'
+import { findPort, KIND_LIST, KINDS, linkAt, linkRefusal, networkOf, newDevice, normalize, speedLabel, uid, type Device, type Kind, type Lab, type Port } from './model'
+import { portRows } from './Ports'
 import { useStore } from './store'
 
 type DeviceNodeType = Node<{ device: Device }, 'device'>
-type CableType = Edge<{ color: string; width: number; wifi: boolean; trunk: boolean; label: string; lane: number }, 'cable'>
+type CableType = Edge<{ color: string; width: number; wifi: boolean; trunk: boolean; label: string; lacp: boolean; lane: number }, 'cable'>
 
 const NEUTRAL = '#8b97a8'
+const TRUNK = '#d5dbe4'
 const PALETTE = KIND_LIST.filter((k) => k !== 'vm' && k !== 'container')
 
 export function StatusDot({ id }: { id: string }) {
@@ -25,10 +27,10 @@ export function StatusDot({ id }: { id: string }) {
 }
 
 function Jack({ port, device, lab }: { port: Port; device: Device; lab: Lab }) {
-  const color = lab.networks.find((n) => n.id === port.untagged)?.color
+  const color = port.mode === 'trunk' ? TRUNK : lab.networks.find((n) => n.id === port.untagged)?.color
   const link = linkAt(lab, { device: device.id, port: port.id })
   const names = [port.untagged, ...port.tagged].map((id) => lab.networks.find((n) => n.id === id)?.name).filter(Boolean)
-  const title = `${port.name} · ${port.type === 'wifi' ? 'Wi-Fi' : speedLabel(port.speed)}${names.length ? ` · ${names.join(', ')}` : ''}`
+  const title = `${port.name} · ${port.type === 'wifi' ? 'Wi-Fi' : speedLabel(port.speed)} · ${port.mode}${port.uplink ? ' · uplink' : ''}${names.length ? ` · ${names.join(', ')}` : ''}`
   return (
     <div className="port" title={title}>
       <Handle id={port.id} type="source" position={Position.Bottom}
@@ -36,7 +38,7 @@ function Jack({ port, device, lab }: { port: Port; device: Device; lab: Lab }) {
       <span className="tags">
         {port.tagged.slice(0, 5).map((t) => <i key={t} style={{ background: lab.networks.find((n) => n.id === t)?.color }} />)}
       </span>
-      <span className="port-name">{port.name}</span>
+      <span className={`port-name ${port.uplink ? 'uplink' : ''}`}>{port.uplink && '↑'}{port.name}</span>
     </div>
   )
 }
@@ -65,7 +67,10 @@ const DeviceNode = memo(function DeviceNode({ id, data }: NodeProps<DeviceNodeTy
   const { device } = data
   const net = networkOf(lab, device)
   const refresh = useUpdateNodeInternals()
-  const portIds = device.ports.map((p) => p.id + p.name).join()
+  const portIds = device.ports.map((p) => p.id + p.name + p.type).join()
+  const { copper, sfp, two } = portRows(device)
+  const wifi = device.ports.filter((p) => p.type === 'wifi')
+  const jacks = (ports: Port[]) => ports.map((p) => <Jack key={p.id} port={p} device={device} lab={lab} />)
   const measured = useRef(portIds)
   useEffect(() => {
     // Not on mount: that would make the first fitView see only the first card
@@ -75,7 +80,7 @@ const DeviceNode = memo(function DeviceNode({ id, data }: NodeProps<DeviceNodeTy
   }, [id, portIds, refresh])
 
   return (
-    <div className={`device ${selected ? 'on' : ''}`} style={{ '--net': net?.color ?? '#3a4453' } as React.CSSProperties}>
+    <div className={`device ${selected ? 'on' : ''} ${two ? 'wide' : ''}`} style={{ '--net': net?.color ?? '#3a4453' } as React.CSSProperties}>
       <div className="device-head">
         <KindIcon kind={device.kind} size={22} />
         <div>
@@ -87,7 +92,11 @@ const DeviceNode = memo(function DeviceNode({ id, data }: NodeProps<DeviceNodeTy
       </div>
       <Guests of={id} lab={lab} />
       {device.ports.length > 0 && (
-        <div className="ports">{device.ports.map((p) => <Jack key={p.id} port={p} device={device} lab={lab} />)}</div>
+        <div className="ports">
+          {two ? <div className="two-rows">{jacks(copper)}</div> : jacks(copper)}
+          {two && sfp.length > 1 ? <div className="two-rows">{jacks(sfp)}</div> : jacks(sfp)}
+          {jacks(wifi)}
+        </div>
       )}
     </div>
   )
@@ -120,9 +129,9 @@ function Cable({ id, source, target, sourceX, targetX, data }: EdgeProps<CableTy
       {selected && <path d={path} fill="none" stroke="#f2b04b" strokeOpacity={0.35} strokeWidth={width + 8} />}
       <BaseEdge path={path} interactionWidth={18} style={{ stroke: data.color, strokeWidth: width, strokeDasharray: data.wifi ? '2 7' : undefined, strokeLinecap: 'round' }} />
       {data.trunk && <path d={path} fill="none" stroke="#11151b" strokeWidth={width / 3} pointerEvents="none" />}
-      {data.label && (
+      {(data.label || data.lacp) && (
         <EdgeLabelRenderer>
-          <span className="cable-label" style={{ transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)` }}>{data.label}</span>
+          <span className="cable-label" style={{ transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)` }}>{[data.lacp && 'LACP', data.label].filter(Boolean).join(' · ')}</span>
         </EdgeLabelRenderer>
       )}
     </>
@@ -146,12 +155,12 @@ function toEdges(lab: Lab): CableType[] {
     const wifi = a.type === 'wifi'
     const speed = Math.min(a.speed, b.speed)
     const net = lab.networks.find((n) => n.id === (a.untagged ?? b.untagged))
-    const trunk = !wifi && a.tagged.length + b.tagged.length > 0
+    const trunk = !wifi && (a.mode === 'trunk' || b.mode === 'trunk')
     const lane = lab.devices.find((d) => d.id === l.a.device)!.ports.indexOf(a) % 7
     return {
       id: l.id, type: 'cable', source: l.a.device, sourceHandle: l.a.port, target: l.b.device, targetHandle: l.b.port,
       data: {
-        color: trunk ? '#d5dbe4' : net?.color ?? NEUTRAL, wifi, trunk, lane, label: l.label,
+        color: trunk ? TRUNK : net?.color ?? NEUTRAL, wifi, trunk, lane, label: l.label, lacp: l.lacp,
         width: wifi ? 2.5 : (trunk ? 2.5 : 0) + (speed >= 10000 ? 5 : speed >= 2500 ? 3.5 : 2),
       },
     }
@@ -195,7 +204,7 @@ export function Diagram() {
     const no = linkRefusal(useStore.getState().lab, a, b)
     if (no) return notify(no)
     const id = uid()
-    change((l) => { l.links.push({ id, a, b, label: '' }) })
+    change((l) => { l.links.push({ id, a, b, label: '', lacp: false, auto: false }) })
     select({ type: 'link', id })
   }
 
@@ -257,7 +266,7 @@ export function Diagram() {
       const ends = doc.links.flatMap((l) => [l.a, l.b])
       if (!doc.devices.every((d) => d.id && d.kind in KINDS && Array.isArray(d.ports) && d.ports.every((p) => Array.isArray(p.tagged)) && Array.isArray(d.services) && d.check)
         || !ends.every((x) => findPort(doc, x))) throw new Error()
-      change((l) => { l.networks = doc.networks; l.devices = doc.devices; l.links = doc.links })
+      change((l) => { Object.assign(l, normalize(doc)) })
       notify('Backup opened. Undo brings your previous lab back.')
       setTimeout(() => void flow.fitView({ padding: 0.15, maxZoom: 1.1 }), 60)
     } catch {

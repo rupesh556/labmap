@@ -26,6 +26,10 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 }
 
 export interface Status { up: boolean; ms: number | null; checked: number; since: number }
+/** A switch that is read over SNMP: when it last worked, what is wrong, which ports (by ifindex) have a link, and the devices seen on each. */
+export interface Sync { read: number | null; error: string; up: Record<string, boolean>; seen: Record<string, Seen> }
+export interface Seen { count: number; names: string[]; neighbour: string }
+export interface SyncState { rev: number; switches: Record<string, Sync>; conflicts: string[] }
 export interface ScanState { running: boolean; cidr: string; done: number; total: number; found: number; error: string }
 export interface FoundNetwork { cidr: string; router: string }
 export interface Host { id: number; ip: string; mac: string; maker: string; hostname: string; services: Service[]; kind: Kind; hidden: boolean; last_seen: number }
@@ -38,6 +42,10 @@ export const api = {
   getLab: () => call<{ rev: number; doc: Lab }>('GET', '/lab'),
   putLab: (rev: number, doc: Lab) => call<{ rev: number }>('PUT', '/lab', { rev, doc }),
   status: () => call<Record<string, Status>>('GET', '/status'),
+  sync: () => call<SyncState>('GET', '/sync'),
+  connectSwitch: (id: string, community: string) => call<SyncState>('PUT', `/switches/${id}`, { community }),
+  readSwitch: (id: string) => call<SyncState>('POST', `/switches/${id}/read`),
+  disconnectSwitch: (id: string) => call<SyncState>('DELETE', `/switches/${id}`),
   scan: () => call<ScanState>('GET', '/scan'),
   networks: () => call<FoundNetwork[]>('GET', '/networks'),
   startScan: (cidr: string) => call('POST', '/scan', { cidr }),

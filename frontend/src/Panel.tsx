@@ -2,10 +2,10 @@ import { ChevronDown, ExternalLink, Plus, Trash2, X } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { KindIcon } from './icons'
 import {
-  descendants, findPort, isIp, isMac, isSubnet, isUrl, KIND_LIST, KINDS, linkAt, NETWORK_COLORS, newDevice, newPort, removeNetwork,
-  removePort, setParent, speedLabel, SPEEDS, uid, type CheckMethod, type Device, type Kind, type Lab, type Link, type Network, type Port, type PortType,
+  addNetwork, descendants, findPort, freeUnit, isIp, isMac, isSubnet, isUrl, KIND_LIST, KINDS, linkAt, netLabel, newDevice, newPort, parallelCables, rackRefusal, removeNetwork,
+  removePort, setMode, setParent, setTagged, setUntagged, speedLabel, SPEEDS, type CheckMethod, type Device, type Kind, type Lab, type Link, type Network, type Port, type PortMode, type PortType,
 } from './model'
-import { deleteSelected, useStore } from './store'
+import { deleteSelected, isSynced, useStore } from './store'
 
 /** Commits on blur or Enter, so typing is one undo step and half-typed values are never saved. */
 function Field({ label, value, onCommit, check, multiline, placeholder, mono, max = 200 }: {
@@ -102,6 +102,7 @@ function DevicePanel({ d, lab }: { d: Device; lab: Lab }) {
       </section>
 
       {!d.parent && <Ports d={d} lab={lab} />}
+      {!d.parent && lab.racks.length > 0 && <RackPlace d={d} lab={lab} />}
 
       <section>
         <h3>Runs on this device</h3>
@@ -128,6 +129,35 @@ function DevicePanel({ d, lab }: { d: Device; lab: Lab }) {
   )
 }
 
+function RackPlace({ d, lab }: { d: Device; lab: Lab }) {
+  const { change, notify } = useStore.getState()
+  function put(rack: string | null, u: number, height: number) {
+    const no = rack && rackRefusal(lab, d.id, rack, u, height)
+    if (no) return notify(no)
+    change((l) => { Object.assign(l.devices.find((x) => x.id === d.id)!, { rack, u, height }) })
+  }
+  function move(rack: string) {
+    if (!rack) return put(null, 1, d.height)
+    const u = freeUnit(lab, d.id, rack, d.height)
+    if (u === null) return notify('That rack has no room for it')
+    put(rack, u, d.height)
+  }
+  const whole = (max: number) => (v: string) => (/^\d+$/.test(v) && Number(v) >= 1 && Number(v) <= max ? null : `1 to ${max}`)
+  return (
+    <section>
+      <h3>Rack</h3>
+      <div className="row">
+        <Select label="In" value={d.rack ?? ''} onChange={move}>
+          <option value="">No rack</option>
+          {lab.racks.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+        </Select>
+        {d.rack && <Field label="Unit" mono value={String(d.u)} check={whole(60)} onCommit={(v) => put(d.rack, Number(v), d.height)} />}
+        <Field label="Height (U)" mono value={String(d.height)} check={whole(20)} onCommit={(v) => put(d.rack, d.u, Number(v))} />
+      </div>
+    </section>
+  )
+}
+
 function CheckResult({ id }: { id: string }) {
   const s = useStore((st) => st.statuses[id])
   if (!s) return <p className="hint">Waiting for the first check…</p>
@@ -137,7 +167,8 @@ function CheckResult({ id }: { id: string }) {
 }
 
 function Ports({ d, lab }: { d: Device; lab: Lab }) {
-  const { change } = useStore.getState()
+  const { change, setView } = useStore.getState()
+  const sync = useStore((s) => s.syncs[d.id])
   const [open, setOpen] = useState<string | null>(null)
   const [count, setCount] = useState(1)
   const edit = (id: string, f: (p: Port, l: Lab) => void) => change((l) => f(findPort(l, { device: d.id, port: id })!, l))
@@ -146,7 +177,7 @@ function Ports({ d, lab }: { d: Device; lab: Lab }) {
     change((l) => {
       const ports = l.devices.find((x) => x.id === d.id)!.ports
       let n = ports.length + 1
-      for (let i = 0; i < count && ports.length < 128; i++) {
+      for (let i = 0; i < count && ports.length < 512; i++) {
         while (ports.some((p) => p.name === String(n))) n++
         ports.push(newPort(String(n)))
       }
@@ -156,18 +187,20 @@ function Ports({ d, lab }: { d: Device; lab: Lab }) {
   return (
     <section>
       <h3>Ports <small>{d.ports.length}</small></h3>
+      <button onClick={() => setView('ports')}>Open port table</button>
       {d.ports.map((p) => {
         const end = { device: d.id, port: p.id }
         const link = linkAt(lab, end)
         const far = link && (link.a.device === d.id ? link.b : link.a)
         const peer = far && lab.devices.find((x) => x.id === far.device)?.name
         const net = lab.networks.find((n) => n.id === p.untagged)
+        const locked = isSynced(sync, p)
         return (
           <div key={p.id} className="port-edit">
             <button className="line" aria-expanded={open === p.id} onClick={() => setOpen(open === p.id ? null : p.id)}>
               <i className="swatch" style={{ background: net?.color ?? 'transparent' }} /> <b>{p.name}</b>
               <span>{peer ? (p.type === 'wifi' ? 'Wi-Fi in use' : peer) : 'free'}</span>
-              {p.tagged.length > 0 && <em>trunk</em>} <ChevronDown size={14} aria-hidden />
+              {p.uplink && <em>uplink</em>} {p.mode === 'trunk' && <em>trunk</em>} <ChevronDown size={14} aria-hidden />
             </button>
             {open === p.id && (
               <div className="port-form">
@@ -186,22 +219,30 @@ function Ports({ d, lab }: { d: Device; lab: Lab }) {
                     </Select>
                   )}
                 </div>
-                <Select label="Network (untagged)" value={p.untagged ?? ''} onChange={(v) => edit(p.id, (x) => { x.untagged = v || null; x.tagged = x.tagged.filter((t) => t !== v) })}>
-                  <option value="">None</option>
-                  {lab.networks.map((n) => <option key={n.id} value={n.id}>{n.name}</option>)}
-                </Select>
-                {lab.networks.length > 0 && (
-                  <fieldset>
-                    <legend>Tagged VLANs (trunk)</legend>
+                <fieldset disabled={locked}>
+                  <Select label="Mode" value={p.mode} onChange={(v) => edit(p.id, (x) => setMode(x, v as PortMode))}>
+                    <option value="access">Access</option><option value="trunk">Trunk</option>
+                  </Select>
+                  <Select label={p.mode === 'trunk' ? 'Native VLAN (untagged)' : 'VLAN'} value={p.untagged ?? ''} onChange={(v) => edit(p.id, (x) => setUntagged(x, v || null))}>
+                    <option value="">None</option>
+                    {lab.networks.map((n) => <option key={n.id} value={n.id}>{netLabel(n)}</option>)}
+                  </Select>
+                </fieldset>
+                {p.mode === 'trunk' && lab.networks.length > 0 && (
+                  <fieldset disabled={locked}>
+                    <legend>Tagged VLANs</legend>
                     {lab.networks.filter((n) => n.id !== p.untagged).map((n) => (
                       <label key={n.id} className="check">
-                        <input type="checkbox" checked={p.tagged.includes(n.id)}
-                          onChange={(e) => edit(p.id, (x) => { x.tagged = e.target.checked ? [...x.tagged, n.id] : x.tagged.filter((t) => t !== n.id) })} />
-                        <i className="swatch" style={{ background: n.color }} /> {n.name}
+                        <input type="checkbox" checked={p.tagged.includes(n.id)} onChange={(e) => edit(p.id, (x) => setTagged(x, n.id, e.target.checked))} />
+                        <i className="swatch" style={{ background: n.color }} /> {netLabel(n)}
                       </label>
                     ))}
                   </fieldset>
                 )}
+                {locked && <p className="hint">Mode and VLANs come from the real switch.</p>}
+                <label className="check">
+                  <input type="checkbox" checked={p.uplink} onChange={(e) => edit(p.id, (x) => { x.uplink = e.target.checked })} /> Uplink
+                </label>
                 <button className="danger" onClick={() => change((l) => removePort(l, end))}><Trash2 size={14} aria-hidden /> Delete port</button>
               </div>
             )}
@@ -231,6 +272,14 @@ function LinkPanel({ link, lab }: { link: Link; lab: Lab }) {
           </button>
         )
       })}
+      {(link.lacp || parallelCables(lab, link).length > 1) && !wifi && (
+        <label className="check">
+          <input type="checkbox" checked={link.lacp} onChange={(e) => change((l) => {
+            for (const x of parallelCables(l, link)) x.lacp = e.target.checked
+          })} /> Bond all cables between these two (LACP)
+        </label>
+      )}
+      {link.auto && <p className="hint">Drawn from what the switches report. If you move the cable, it moves here too.</p>}
       <Field label="Label" value={link.label} onCommit={(v) => change((l) => { l.links.find((x) => x.id === link.id)!.label = v })} />
       <button className="danger" onClick={deleteSelected}><Trash2 size={15} aria-hidden /> Delete {wifi ? 'link' : 'cable'}</button>
     </>
@@ -240,10 +289,7 @@ function LinkPanel({ link, lab }: { link: Link; lab: Lab }) {
 function Networks({ lab }: { lab: Lab }) {
   const { change } = useStore.getState()
   const edit = (id: string, f: (n: Network) => void) => change((l) => f(l.networks.find((x) => x.id === id)!))
-  const add = () => change((l) => {
-    const color = NETWORK_COLORS.find((c) => !l.networks.some((n) => n.color === c)) ?? NETWORK_COLORS[l.networks.length % NETWORK_COLORS.length]
-    l.networks.push({ id: uid(), name: l.networks.length ? `Network ${l.networks.length + 1}` : 'LAN', vlan: null, subnet: '', color })
-  })
+  const add = () => change((l) => { addNetwork(l, l.networks.length ? `Network ${l.networks.length + 1}` : 'LAN', null) })
   return (
     <>
       <h2>Networks</h2>
