@@ -165,6 +165,17 @@ form.survey .hint { flex-basis: 100%; max-width: 90ch; }
 .tiles dd { margin: 0; font-size: 28px; font-weight: 600; line-height: 1.2; }
 .overview td:first-child, .overview td .swatch { white-space: nowrap; }
 .tally { white-space: nowrap; }
+/* Making a device type */
+dialog.types { width: min(400px, calc(100vw - 24px)); padding: 20px; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+dialog.types::backdrop { background: rgb(0 0 0 / .55); }
+.types form, .types section { display: grid; gap: 14px; }
+.types section { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line); gap: 8px; }
+.types-buttons { display: flex; justify-content: flex-end; gap: 8px; }
+.types li { display: flex; align-items: center; gap: 8px; }
+.types li > span:first-of-type { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+td select { min-width: 150px; max-width: 240px; }
+.palette button svg { flex: none; }
+.palette button span { overflow: hidden; text-overflow: ellipsis; }
 /* The network in layers */
 .infra { margin-top: 12px; overflow-x: auto; }
 .infra svg { display: block; margin: 0 auto; }

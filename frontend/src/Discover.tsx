@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { api, type Host, type ScanState } from './api'
-import { KIND_LIST, KINDS, newDevice, type Device, type Kind } from './model'
+import { newDevice, type Device } from './model'
 import { useStore } from './store'
+import { TypeSelect, type TypeChoice } from './Types'
 
 export function Discover() {
   const { lab, change, notify, select } = useStore()
   const [scan, setScan] = useState<ScanState | null>(null)
   const [hosts, setHosts] = useState<Host[]>([])
   const [range, setRange] = useState('')
-  const [kinds, setKinds] = useState<Record<number, Kind>>({})
+  const [kinds, setKinds] = useState<Record<number, TypeChoice>>({})
   const [showHidden, setShowHidden] = useState(false)
   const [error, setError] = useState('')
 
@@ -45,7 +46,8 @@ export function Discover() {
     const onCanvas = lab.devices.filter((d) => !d.parent)
     const top = onCanvas.length ? Math.max(...onCanvas.map((d) => d.y)) + 260 : 0
     const left = onCanvas.length ? Math.min(...onCanvas.map((d) => d.x)) : 0
-    const added: Device[] = list.map((h, i) => newDevice(kinds[h.id] ?? h.kind, {
+    const added: Device[] = list.map((h, i) => newDevice(kinds[h.id]?.kind ?? h.kind, {
+      type: lab.types.some((t) => t.id === kinds[h.id]?.type) ? kinds[h.id].type : null,
       name: (h.hostname.split('.')[0] || h.ip).slice(0, 100), ip: h.ip, mac: h.mac, services: h.services, check: { method: 'ping', port: null },
       x: left + (i % 5) * 260, y: top + Math.floor(i / 5) * 190,
     }))
@@ -86,11 +88,8 @@ export function Discover() {
                     <td className="mono">{h.ip}{h.mac && <small>{h.mac}</small>}</td>
                     <td>{h.hostname}{h.maker && <small>{h.maker}</small>}</td>
                     <td className="services">{h.services.map((s) => <span key={s.port} title={`Port ${s.port}`}>{s.name}</span>)}</td>
-                    <td>{device ? KINDS[device.kind].label : (
-                      <select aria-label={`Type of ${h.ip}`} value={kinds[h.id] ?? h.kind} onChange={(e) => setKinds({ ...kinds, [h.id]: e.target.value as Kind })}>
-                        {KIND_LIST.map((k) => <option key={k} value={k}>{KINDS[k].label}</option>)}
-                      </select>
-                    )}</td>
+                    <td><TypeSelect aria-label={`Type of ${h.ip}`} value={device ?? kinds[h.id] ?? { kind: h.kind, type: null }}
+                      onChange={(v) => (device ? change((l) => { Object.assign(l.devices.find((d) => d.id === device.id)!, { kind: v.kind, type: v.type }) }) : setKinds((k) => ({ ...k, [h.id]: v })))} /></td>
                     <td>{new Date(h.last_seen * 1000).toLocaleString()}</td>
                     <td className="actions">
                       {device ? <button className="text" onClick={() => select({ type: 'device', id: device.id })}>In your lab</button>

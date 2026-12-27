@@ -95,6 +95,15 @@ def test_bad_labs_are_refused(client, change):
     assert client.put("/api/lab", json={"rev": 1, "doc": lab}).status_code == 422
 
 
+def test_own_device_types(client):
+    lab = copy.deepcopy(LAB) | {"types": [{"id": "bio", "name": "Biometric machine", "kind": "iot"}]}
+    lab["devices"][0]["type"] = "bio"
+    assert client.put("/api/lab", json={"rev": 1, "doc": lab}).status_code == 200
+    doc = client.get("/api/lab").json()["doc"]
+    assert doc["types"] == lab["types"] and [d["type"] for d in doc["devices"]] == ["bio", None, None]
+    assert client.put("/api/lab", json={"rev": 2, "doc": lab | {"types": []}}).status_code == 422
+
+
 def test_wifi_port_takes_many_links(client):
     lab = copy.deepcopy(LAB)
     lab["links"] += [link("l2", ("a", "w"), ("b", "w")), link("l3", ("a", "w"), ("c", "w"))]

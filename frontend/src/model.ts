@@ -13,7 +13,10 @@ export interface Port { id: string; name: string; type: PortType; speed: number;
   ifindex: number | null }
 export interface Service { name: string; port: number }
 export interface Device {
-  id: string; kind: Kind; name: string; ip: string; mac: string; model: string; os: string; url: string; notes: string
+  id: string; kind: Kind
+  /** One of the user's own types. `kind` is then the one that type works like. */
+  type: string | null
+  name: string; ip: string; mac: string; model: string; os: string; url: string; notes: string
   parent: string | null; x: number; y: number; ports: Port[]; services: Service[]
   check: { method: CheckMethod; port: number | null }
   /** Where it is mounted: u is the lowest unit it takes, counted from the bottom. */
@@ -26,7 +29,9 @@ export interface Link { id: string; a: End; b: End; label: string; lacp: boolean
   auto: boolean }
 /** Two devices of which the standby takes over when the primary fails. They share the address `ip`. */
 export interface Pair { id: string; primary: string; standby: string; ip: string }
-export interface Lab { networks: Network[]; devices: Device[]; links: Link[]; racks: Rack[]; pairs: Pair[] }
+/** A device type the user made: a name, and the built-in type it looks and works like. */
+export interface OwnType { id: string; name: string; kind: Kind }
+export interface Lab { networks: Network[]; devices: Device[]; links: Link[]; racks: Rack[]; pairs: Pair[]; types: OwnType[] }
 
 export const KINDS: Record<Kind, { label: string; ports: string[]; wifi?: boolean }> = {
   internet: { label: 'Internet', ports: ['wan'] },
@@ -62,7 +67,7 @@ export function newPort(name: string, type: PortType = 'rj45'): Port {
 export function newDevice(kind: Kind, over: Partial<Device> = {}): Device {
   const t = KINDS[kind]
   return {
-    id: uid(), kind, name: t.label, ip: '', mac: '', model: '', os: '', url: '', notes: '', parent: null, x: 0, y: 0,
+    id: uid(), kind, type: null, name: t.label, ip: '', mac: '', model: '', os: '', url: '', notes: '', parent: null, x: 0, y: 0,
     ports: [...t.ports.map((n) => newPort(n)), ...(t.wifi ? [newPort('wifi', 'wifi')] : [])],
     services: [], check: { method: 'none', port: null }, rack: null, u: 1, height: 1, ...over,
   }
@@ -74,8 +79,9 @@ export function normalize(doc: Lab): Lab {
     networks: doc.networks,
     racks: doc.racks ?? [],
     pairs: doc.pairs ?? [],
+    types: doc.types ?? [],
     devices: doc.devices.map((d) => ({
-      ...d, rack: d.rack ?? null, u: d.u ?? 1, height: d.height ?? 1,
+      ...d, type: d.type ?? null, rack: d.rack ?? null, u: d.u ?? 1, height: d.height ?? 1,
       ports: d.ports.map((p) => ({ ...p, uplink: p.uplink ?? false, ifindex: p.ifindex ?? null, mode: p.mode ?? (p.tagged.length ? 'trunk' : 'access') })),
     })),
     links: doc.links.map((l) => ({ ...l, lacp: l.lacp ?? false, auto: l.auto ?? false })),
@@ -139,6 +145,21 @@ export function removePort(lab: Lab, e: End): void {
   const d = lab.devices.find((x) => x.id === e.device)
   if (d) d.ports = d.ports.filter((p) => p.id !== e.port)
   lab.links = lab.links.filter((l) => !sameEnd(l.a, e) && !sameEnd(l.b, e))
+}
+
+export const typeLabel = (lab: Lab, d: Pick<Device, 'kind' | 'type'>) => lab.types.find((t) => t.id === d.type)?.name ?? KINDS[d.kind].label
+
+/** Why a type can't get this name, or null when it can. */
+export function typeRefusal(lab: Lab, name: string): string | null {
+  const n = name.trim().toLowerCase()
+  if (!n) return 'Give the type a name'
+  return [...KIND_LIST.map((k) => KINDS[k].label), ...lab.types.map((t) => t.name)].some((x) => x.toLowerCase() === n) ? 'There is a type with this name already' : null
+}
+
+/** Its devices go back to the built-in type. */
+export function removeType(lab: Lab, id: string): void {
+  lab.types = lab.types.filter((t) => t.id !== id)
+  for (const d of lab.devices) if (d.type === id) d.type = null
 }
 
 export function removeNetwork(lab: Lab, id: string): void {

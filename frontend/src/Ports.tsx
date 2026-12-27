@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { api, type Seen, type Sync } from './api'
 import { JackShape, KindIcon } from './icons'
 import {
-  addNetwork, cablesLost, findPort, KINDS, linkAt, netLabel, pickPorts, portRanges, setMode, setTagged, setUntagged, setWiredPorts,
+  addNetwork, cablesLost, findPort, linkAt, netLabel, pickPorts, portRanges, setMode, setTagged, setUntagged, setWiredPorts, typeLabel,
   speedLabel, SPEEDS, type Device, type End, type Lab, type Network, type Port, type PortMode, type PortPlan,
 } from './model'
 import { isSynced, useStore } from './store'
@@ -75,7 +75,7 @@ export function PortsView() {
   const item = (d: Device) => (
     <button key={d.id} className="rail-item" aria-current={device?.id === d.id ? 'page' : undefined} onClick={() => select({ type: 'device', id: d.id })}>
       <span className="rail-name"><b>{d.name}</b>{syncs[d.id] ? <i className={`dot ${syncs[d.id].error ? 'down' : 'up'}`} title={syncs[d.id].error || (syncs[d.id].following ? 'Follows the real switch' : 'As it was last read')} /> : null}</span>
-      <small>{[d.model || KINDS[d.kind].label, `${wired(d).length} ${wired(d).length === 1 ? 'port' : 'ports'}`].join(' · ')}</small>
+      <small>{[d.model || typeLabel(lab, d), `${wired(d).length} ${wired(d).length === 1 ? 'port' : 'ports'}`].join(' · ')}</small>
       {d.kind === 'switch' && <MiniPorts d={d} lab={lab} />}
     </button>
   )

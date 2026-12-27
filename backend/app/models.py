@@ -86,9 +86,17 @@ class Service(Strict):
     port: Annotated[int, Field(ge=1, le=65535)]
 
 
+class OwnType(Strict):
+    """A device type the user made. It has the icon of `kind`, and LabMap treats its devices as that."""
+    id: Id
+    name: Annotated[str, Field(min_length=1, max_length=40)]
+    kind: Kind
+
+
 class Device(Strict):
     id: Id
     kind: Kind
+    type: Id | None = None  # one of the user's own types
     name: Name
     ip: Annotated[str, AfterValidator(_ip)] = ""
     mac: Annotated[str, AfterValidator(_mac)] = ""
@@ -147,6 +155,7 @@ class Lab(Strict):
     links: Annotated[list[Link], Field(max_length=5000)] = []
     racks: Annotated[list[Rack], Field(max_length=100)] = []
     pairs: Annotated[list[Pair], Field(max_length=100)] = []
+    types: Annotated[list[OwnType], Field(max_length=100)] = []
 
     @model_validator(mode="after")
     def references_hold(self):
@@ -155,6 +164,9 @@ class Lab(Strict):
         _unique([k.id for k in self.links], "link")
         _unique([r.id for r in self.racks], "rack")
         _unique([p.id for p in self.pairs], "pair")
+        _unique([t.id for t in self.types], "type")
+        if not {t.id for t in self.types} >= {d.type for d in self.devices if d.type}:
+            raise ValueError("a device has a type that does not exist")
         networks = {n.id for n in self.networks}
         devices = {d.id: d for d in self.devices}
         ports = {}

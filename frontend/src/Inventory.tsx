@@ -2,7 +2,7 @@ import { TriangleAlert } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { StatusDot } from './Diagram'
 import { KindIcon } from './icons'
-import { KINDS, networkOf, problems, type Device } from './model'
+import { networkOf, problems, typeLabel, type Device } from './model'
 import { useStore } from './store'
 
 type Column = 'name' | 'kind' | 'ip' | 'mac' | 'network' | 'host'
@@ -15,7 +15,7 @@ export function Inventory() {
 
   const rows = useMemo(() => {
     const cell = (d: Device): Record<Column, string> => ({
-      name: d.name, kind: KINDS[d.kind].label, ip: d.ip, mac: d.mac,
+      name: d.name, kind: typeLabel(lab, d), ip: d.ip, mac: d.mac,
       network: networkOf(lab, d)?.name ?? '', host: lab.devices.find((x) => x.id === d.parent)?.name ?? '',
     })
     const q = query.trim().toLowerCase()

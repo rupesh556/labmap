@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS discovered (
 );
 """
 
-EMPTY_LAB = {"networks": [], "devices": [], "links": [], "racks": [], "pairs": []}
+EMPTY_LAB = {"networks": [], "devices": [], "links": [], "racks": [], "pairs": [], "types": []}
 
 
 @contextmanager

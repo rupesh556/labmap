@@ -6,7 +6,7 @@ import { layers } from './Infra'
 import { buildGraph, route, waiting } from './graph'
 import {
   cablesLost, freeUnit, inSubnet, isIp, isSubnet, linkRefusal, newDevice, normalize, pairOf, parallelCables, pickPorts, portRanges, problems, rackRefusal,
-  removeDevice, removeNetwork, removeRack, setMode, setParent, setTagged, setUntagged, setWiredPorts, uid, type Lab, newPort, type Kind, type Port, subnetRange, findPort, portVlans,
+  removeDevice, removeNetwork, removeType, typeLabel, typeRefusal, removeRack, setMode, setParent, setTagged, setUntagged, setWiredPorts, uid, type Lab, newPort, type Kind, type Port, subnetRange, findPort, portVlans,
 } from './model'
 
 globalThis.crypto ??= webcrypto as Crypto
@@ -21,6 +21,7 @@ function lab(): Lab {
     links: [],
     racks: [],
     pairs: [],
+    types: [],
   }
 }
 const end = (l: Lab, device: string, i = 0) => ({ device, port: l.devices.find((d) => d.id === device)!.ports[i].id })
@@ -161,7 +162,7 @@ test('older labs get what they lack', () => {
 
 /** Internet, two firewalls, a core switch, a floor switch; a PC in VLAN 10, a camera in VLAN 20. */
 function office() {
-  const l: Lab = { networks: [], devices: [], links: [], racks: [], pairs: [] }
+  const l: Lab = { networks: [], devices: [], links: [], racks: [], pairs: [], types: [] }
   const net = (vlan: number) => { const id = `v${vlan}`; l.networks.push({ id, name: id, vlan, subnet: '', color: '#58a6ff' }); return id }
   const [v10, v20] = [net(10), net(20)]
   for (const [id, kind, n] of [['net', 'internet', 2], ['f1', 'router', 2], ['f2', 'router', 2], ['core', 'switch', 6], ['floor', 'switch', 4], ['pc', 'pc', 1], ['cam', 'camera', 1]] as const)
@@ -231,4 +232,16 @@ test('the network in layers', () => {
   // Two cables count as one line; down is away from the core
   assert.deepEqual([both.from, both.cables, both.down, both.up, [...both.nets]], ['core', 2, 42, 11, ['lan']])
   assert.deepEqual(out.zones.map((z) => [z.vlan, z.online, z.at, z.sure]), [[10, 1, ['floor'], true], [null, 0, ['fw'], false]])
+})
+
+test('own device types', () => {
+  const l = lab()
+  l.types.push({ id: 'bio', name: 'Biometric machine', kind: 'iot' })
+  l.devices.push(newDevice('iot', { id: 'gate', type: 'bio' }))
+  const gate = l.devices.at(-1)!
+  assert.equal(typeLabel(l, gate), 'Biometric machine')
+  assert.ok(typeRefusal(l, ' biometric MACHINE ') && typeRefusal(l, 'Printer') && typeRefusal(l, ' ') && !typeRefusal(l, 'Scanner'))
+  removeType(l, 'bio')
+  assert.equal(typeLabel(l, gate), 'Smart device')
+  assert.deepEqual(normalize({ ...l, types: undefined } as unknown as Lab).types, [])
 })

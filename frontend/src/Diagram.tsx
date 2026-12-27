@@ -5,12 +5,13 @@ import {
   type Connection, type Edge, type EdgeProps, type Node, type NodeProps,
 } from '@xyflow/react'
 import { toPng } from 'html-to-image'
-import { Download, FileDown, FileUp, LayoutGrid, X } from 'lucide-react'
+import { Download, FileDown, FileUp, LayoutGrid, Plus, X } from 'lucide-react'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from 'react'
 import { JackShape, KindIcon } from './icons'
-import { findPort, KIND_LIST, KINDS, linkRefusal, netLabel, networkOf, newDevice, normalize, pairOf, speedLabel, uid, type Device, type Kind, type Lab, type Port } from './model'
+import { findPort, KIND_LIST, KINDS, linkRefusal, netLabel, networkOf, newDevice, normalize, pairOf, speedLabel, typeLabel, uid, type Device, type Kind, type Lab, type Port } from './model'
 import { peerOf, portColor, portRows, PortText } from './Ports'
 import { useStore } from './store'
+import { TypeDialog } from './Types'
 
 type DeviceNodeType = Node<{ device: Device }, 'device'>
 type CableType = Edge<{ color: string; width: number; wifi: boolean; trunk: boolean; label: string; lacp: boolean; lane: number; faded: boolean; ends: [string, string] | null }, 'cable'>
@@ -20,6 +21,7 @@ const TRUNK = 'var(--trunk)'
 /** Height of the name tab above a card, as in style.css, and how wide each card's tab is: cables end at the edge that is really there. */
 const TAB = 30
 const tabWidths = new Map<string, number>()
+const TypeName = ({ d }: { d: Device }) => useStore((s) => typeLabel(s.lab, d))
 const PALETTE = KIND_LIST.filter((k) => k !== 'vm' && k !== 'container')
 
 export function StatusDot({ id }: { id: string }) {
@@ -93,7 +95,7 @@ const DeviceNode = memo(function DeviceNode({ id, data }: NodeProps<DeviceNodeTy
 
   return (
     <div className={`device ${selected ? 'on' : ''}`} style={{ '--net': (device.kind !== 'switch' && net?.color) || 'var(--edge)' } as React.CSSProperties}>
-      <div className="device-tab" ref={tab}><b>{device.name}</b><small>{KINDS[device.kind].label}</small><Role id={id} /><StatusDot id={id} /></div>
+      <div className="device-tab" ref={tab}><b>{device.name}</b><small><TypeName d={device} /></small><Role id={id} /><StatusDot id={id} /></div>
       <div className="device-body">
         <div className={`device-main ${copper.length > 24 ? 'stacked' : ''}`}>
           <div className="device-info">
@@ -214,6 +216,7 @@ export function Diagram() {
     setNodes((old) => toNodes(lab, old))
   }, [lab, setNodes])
   const [hover, setHover] = useState<string>()
+  const [making, setMaking] = useState(false)
   const selectedId = useStore((s) => s.selected?.id)
   const lit = useStore((s) => s.lit)
   const goal = useStore((s) => s.goal)
@@ -232,12 +235,13 @@ export function Diagram() {
     return () => clearTimeout(t)
   }, [goal, flow, ready])
 
-  function add(kind: Kind, at?: { x: number; y: number }) {
+  function add(what: string, at?: { x: number; y: number }) {
     const r = canvas.current!.getBoundingClientRect()
     const p = flow.screenToFlowPosition(at ?? { x: r.x + r.width / 2, y: r.y + r.height / 2 })
     // Clicking twice shouldn't stack two cards exactly on top of each other
     while (!at && lab.devices.some((d) => !d.parent && Math.abs(d.x - p.x) < 30 && Math.abs(d.y - p.y) < 30)) { p.x += 40; p.y += 40 }
-    const device = newDevice(kind, { x: Math.round(p.x), y: Math.round(p.y) })
+    const own = lab.types.find((t) => t.id === what)
+    const device = newDevice(own?.kind ?? (what as Kind), { ...(own && { type: own.id, name: own.name }), x: Math.round(p.x), y: Math.round(p.y) })
     change((l) => { l.devices.push(device) })
     select({ type: 'device', id: device.id })
   }
@@ -321,7 +325,7 @@ export function Diagram() {
 
   function drop(e: DragEvent) {
     const kind = e.dataTransfer.getData('application/labmap-kind') as Kind
-    if (!(kind in KINDS)) return
+    if (!(kind in KINDS) && !lab.types.some((t) => t.id === kind)) return
     e.preventDefault()
     add(kind, { x: e.clientX, y: e.clientY })
   }
@@ -335,6 +339,13 @@ export function Diagram() {
             <KindIcon kind={k} /> <span>{KINDS[k].label}</span>
           </button>
         ))}
+        {lab.types.map((t) => (
+          <button key={t.id} title={t.name} draggable onDragStart={(e) => e.dataTransfer.setData('application/labmap-kind', t.id)} onClick={() => add(t.id)}>
+            <KindIcon kind={t.kind} /> <span>{t.name}</span>
+          </button>
+        ))}
+        <button title="Create a type" onClick={() => setMaking(true)}><Plus size={18} aria-hidden /> <span>Create a type</span></button>
+        {making && <TypeDialog onClose={() => setMaking(false)} />}
         <p>Click or drag onto the diagram. Drag from one port to another to connect them. Point at a device to see its cables.</p>
       </aside>
       <div className="canvas" ref={canvas} onDrop={drop} onDragOver={(e) => e.preventDefault()}>

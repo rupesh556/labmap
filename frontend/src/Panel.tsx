@@ -2,10 +2,11 @@ import { ChevronDown, ExternalLink, Eye, Plus, Trash2, X } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { KindIcon } from './icons'
 import {
-  addNetwork, descendants, findPort, freeUnit, isIp, isMac, isSubnet, isUrl, KIND_LIST, KINDS, linkAt, netLabel, newDevice, newPort, pairOf, parallelCables, rackRefusal, removeNetwork,
+  addNetwork, descendants, findPort, freeUnit, isIp, isMac, isSubnet, isUrl, linkAt, netLabel, newDevice, newPort, pairOf, parallelCables, rackRefusal, removeNetwork,
   removePort, setMode, setParent, setTagged, setUntagged, speedLabel, SPEEDS, uid, type CheckMethod, type Device, type Kind, type Lab, type Link, type Network, type Pair, type Port, type PortMode, type PortType,
 } from './model'
 import { deleteSelected, isSynced, useStore } from './store'
+import { TypeSelect } from './Types'
 
 /** Commits on blur or Enter, so typing is one undo step and half-typed values are never saved. */
 function Field({ label, value, onCommit, check, multiline, placeholder, mono, max = 200 }: {
@@ -76,9 +77,7 @@ function DevicePanel({ d, lab }: { d: Device; lab: Lab }) {
     <>
       <h2><KindIcon kind={d.kind} /> {d.name}</h2>
       <Field label="Name" value={d.name} check={needed} max={100} onCommit={(v) => edit((x) => { x.name = v })} />
-      <Select label="Type" value={d.kind} onChange={(v) => edit((x) => { x.kind = v as Kind })}>
-        {KIND_LIST.map((k) => <option key={k} value={k}>{KINDS[k].label}</option>)}
-      </Select>
+      <label className="field"><span>Type</span><TypeSelect value={d} onChange={(v) => edit((x) => { x.kind = v.kind; x.type = v.type })} /></label>
       <Field label="IP address" mono value={d.ip} placeholder="192.168.1.10" check={optional(isIp, 'Enter an IPv4 address such as 192.168.1.10')} onCommit={(v) => edit((x) => { x.ip = v })} />
       <Field label="MAC address" mono value={d.mac} placeholder="aa:bb:cc:dd:ee:ff" check={optional(isMac, 'Enter six pairs such as aa:bb:cc:dd:ee:ff')} onCommit={(v) => edit((x) => { x.mac = v.toLowerCase() })} />
       <Select label="Runs on" value={d.parent ?? ''} onChange={(v) => change((l) => setParent(l, d.id, v || null))}>

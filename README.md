@@ -16,6 +16,7 @@ A self-hosted map of your homelab: a diagram that knows ports and VLANs, an inve
 - **Checks when you ask**: press **Check network** and see what changed since the last time. In between, the picture stays as it was
 - **Cables between switches**: drawn automatically, port to port, and moved when the switches report another port
 - **Racks**: which device is in which unit
+- **Your own device types**: choose **Create or remove a type** wherever a type is chosen, such as under Discover, and say what it works like
 - **VMs and containers** inside the device they run on
 - **Light and dark theme**: the sun or moon button at the top
 - **See one thing at a time**: point at a device to see its cables and port numbers, or show only one VLAN. Ctrl+K finds any device
