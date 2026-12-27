@@ -1,5 +1,5 @@
 import { ReactFlowProvider } from '@xyflow/react'
-import { ArrowLeftRight, Compass, EthernetPort, LogOut, Map, Moon, Redo2, RefreshCw, Rotate3d, Search, Server, Sun, Table2, Undo2 } from 'lucide-react'
+import { ArrowLeftRight, Compass, EthernetPort, LayoutDashboard, LogOut, Map, Moon, Redo2, RefreshCw, Rotate3d, Search, Server, Sun, Table2, Undo2 } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, setLoggedOutHandler } from './api'
 import { Diagram, StatusDot } from './Diagram'
@@ -7,6 +7,7 @@ import { Discover } from './Discover'
 import { Gate as GatePage } from './Gate'
 import { KindIcon } from './icons'
 import { Inventory } from './Inventory'
+import { Overview } from './Overview'
 import { Panel } from './Panel'
 import { PortsView } from './Ports'
 import { Racks } from './Racks'
@@ -90,6 +91,7 @@ function PasswordForm({ setup, onDone }: { setup: boolean; onDone: () => Promise
 }
 
 const VIEWS: { id: View; label: string; Icon: typeof Map }[] = [
+  { id: 'overview', label: 'Overview', Icon: LayoutDashboard },
   { id: 'diagram', label: 'Diagram', Icon: Map },
   { id: 'flow', label: '3D view', Icon: Rotate3d },
   { id: 'ports', label: 'Ports', Icon: EthernetPort },
@@ -166,13 +168,14 @@ function Workspace({ onLogout }: { onLogout: () => void }) {
           onClick={async () => { await api.logout().catch(() => {}); onLogout() }}><LogOut size={17} /></button>
       </header>
       <div className="body">
+        {view === 'overview' && <Overview />}
         {view === 'diagram' && <ReactFlowProvider><Diagram /></ReactFlowProvider>}
         {view === 'flow' && <Suspense fallback={<main className="page"><p className="hint">Loading the 3D view…</p></main>}><Flow /></Suspense>}
         {view === 'ports' && <PortsView />}
         {view === 'racks' && <Racks />}
         {view === 'inventory' && <Inventory />}
         {view === 'discover' && <Discover />}
-        {(view === 'diagram' || (view === 'ports' ? selected?.type === 'link' : view !== 'flow' && selected)) && <Panel />}
+        {(view === 'diagram' || (view === 'ports' ? selected?.type === 'link' : view !== 'flow' && view !== 'overview' && selected)) && <Panel />}
       </div>
       {toast && <div className="toast" role="status">{toast}</div>}
     </div>
@@ -254,7 +257,10 @@ function NetworkCheck() {
       {open && (
         <div className="check-box" role="dialog" aria-label="Check network">
           <p>{check?.at ? <>Last check: <b>{new Date(check.at * 1000).toLocaleString()}</b></> : 'Not checked yet.'}</p>
-          {nothing ? <p className="hint">There is nothing to check yet. Open Ports, choose a switch and press Follow real switch.</p>
+          {nothing ? <>
+            <p className="hint">LabMap doesn’t know your switches yet. Let it find them, with their VLANs and cables.</p>
+            <button className="primary" onClick={() => { setOpen(false); useStore.getState().setView('overview') }}>Map my network</button>
+          </>
             : <button className="primary" disabled={running || save !== 'saved'} onClick={() => void run(api.checkNow)}>{running ? 'Checking, this takes up to a minute…' : 'Check now'}</button>}
           {check?.at && !running && (
             <div role="status">

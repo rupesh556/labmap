@@ -5,7 +5,7 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from app import auth, checker, db, identify, probe, scanner
+from app import auth, checker, db, identify, probe, scanner, subnets, switches
 from app.main import app
 
 NET = {"id": "n1", "name": "LAN", "vlan": 10, "subnet": "192.168.1.0/24", "color": "#58a6ff"}
@@ -39,7 +39,7 @@ def client(anon):
 
 
 def test_everything_needs_a_login(anon):
-    for method, path in [("GET", "/api/lab"), ("PUT", "/api/lab"), ("GET", "/api/status"), ("GET", "/api/scan"), ("GET", "/api/networks"),
+    for method, path in [("GET", "/api/lab"), ("PUT", "/api/lab"), ("GET", "/api/status"), ("GET", "/api/scan"), 
                          ("POST", "/api/scan"), ("DELETE", "/api/scan"), ("GET", "/api/discovered"),
                          ("PATCH", "/api/discovered/1")]:
         assert anon.request(method, path, json={}).status_code == 401, path
@@ -123,7 +123,7 @@ def test_status_follows_the_lab(client):
     assert client.get("/api/status").json()["a"]["up"] is True
 
 
-@pytest.mark.parametrize("cidr", ["8.8.8.0/24", "10.0.0.0/16", "nonsense", "::1/128", " , ", "10.0.0.0/22, 10.1.0.0/24"])
+@pytest.mark.parametrize("cidr", ["8.8.8.0/24", "10.0.0.0/16", "nonsense", "::1/128", ",", "10.0.0.0/20, 10.1.0.0/24", "0.0.0.0", "0.0.0.0/24"])
 def test_scan_ranges_refused(client, cidr):
     assert client.post("/api/scan", json={"cidr": cidr}).status_code == 400
 
@@ -164,13 +164,99 @@ def test_several_ranges():
     assert ips == ["192.168.1.5", "192.168.1.6", "10.0.0.1"]
 
 
-def test_networks_include_other_routers_but_not_the_providers(client, monkeypatch):
+ROUTES = """Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT
+eth0\t00000000\t0102A8C0\t0003\t0\t0\t0\t00000000\t0\t0\t0
+eth0\t0002A8C0\t00000000\t0001\t0\t0\t0\t00FEFFFF\t0\t0\t0
+eth0\t0032A8C0\tFE02A8C0\t0003\t0\t0\t0\t00FFFFFF\t0\t0\t0
+docker0\t000011AC\t00000000\t0001\t0\t0\t0\t0000FFFF\t0\t0\t0
+"""
+
+
+def test_routes():
+    text = ROUTES  # little-endian: 00FEFFFF is 255.255.254.0
+    assert [(str(n), g) for _, n, g in subnets.routes(text)] == [("192.168.2.0/23", ""), ("192.168.50.0/24", "192.168.2.254")]
+    assert subnets.default_router(text) == "192.168.2.1"
+
+
+@pytest.fixture
+def pretend_network(monkeypatch):
+    """This server in 192.168.2.0/23, a firewall with two VLANs, a router at 10.9.0.1 of the provider, and one forgotten subnet."""
+    alive = {"192.168.2.1", "192.168.2.7", "192.168.77.1", "192.168.20.9", "192.168.50.254"}
+
+    async def ping(ip, *_):
+        return 1.0 if ip in alive else None
+
     async def routers():
-        return ["192.168.2.1", "192.168.0.1", "10.20.30.1", "192.168.77.1"]
+        return ["192.168.2.1", "192.168.0.1", "10.9.0.1", "192.168.88.1"]
+
+    async def no_port(*_):
+        return None
+
+    async def name(ip):
+        return ""
+    real = (subnets.routes, subnets.default_router)
+    monkeypatch.setattr(probe, "ping", ping)
+    monkeypatch.setattr(probe, "tcp", no_port)
     monkeypatch.setattr(probe, "routers_on_the_way", routers)
-    monkeypatch.setattr(scanner, "suggested_range", lambda: "192.168.2.0/24")
-    assert client.get("/api/networks").json() == [
-        {"cidr": "192.168.2.0/24", "router": "192.168.2.1"}, {"cidr": "192.168.0.0/24", "router": "192.168.0.1"}]
+    monkeypatch.setattr(identify, "hostname", name)
+    monkeypatch.setattr(scanner, "arp_table", lambda: {})
+    monkeypatch.setattr(subnets, "routes", lambda: real[0](ROUTES))
+    monkeypatch.setattr(subnets, "default_router", lambda: real[1](ROUTES))
+    snap = {"vlans": {}, "macs": [], "arp": {"192.168.20.9": "aa:bb:cc:00:00:09"},
+            "subnets": [{"cidr": "192.168.20.0/25", "ip": "192.168.20.1", "vlan": None}, {"cidr": "192.168.2.0/23", "ip": "192.168.2.1", "vlan": 1}],
+            "ports": [{"untagged": 20, "tagged": [], "seen": ["aa:bb:cc:00:00:09"]}]}
+    monkeypatch.setattr(switches, "results", {"a": {"snap": snap}})
+    return alive
+
+
+def _scan(client, **body):
+    assert client.post("/api/scan", json=body).status_code == 200
+    end = time.time() + 20
+    while time.time() < end and client.get("/api/scan").json()["running"]:
+        time.sleep(0.05)
+    time.sleep(0.1)
+    return client.get("/api/scan").json()
+
+
+def test_finds_the_subnets_by_itself(client, pretend_network):
+    lab = copy.deepcopy(LAB)
+    lab["networks"][0]["subnet"] = ""
+    lab["devices"][0] |= {"kind": "router", "name": "Firewall"}
+    lab["devices"][1]["ip"] = "192.168.60.5"
+    client.put("/api/lab", json={"rev": 1, "doc": lab})
+    state = _scan(client)
+    assert state["error"] == "" and state["whole"]
+    found = {s["cidr"]: (s["gateway"], s["vlan"], s["sure"]) for s in state["subnets"]}
+    assert found == {
+        "192.168.0.0/24": ("192.168.0.1", None, False),
+        "192.168.2.0/23": ("192.168.2.1", 1, True),
+        "192.168.20.0/25": ("192.168.20.1", 20, True),  # the VLAN of the port its device is plugged into
+        "192.168.50.0/24": ("", None, True),
+        "192.168.60.0/24": ("", None, False),
+        "192.168.77.0/24": ("192.168.77.1", None, False),
+    }
+    assert all(s["scanned"] for s in state["subnets"])
+    hosts = {h["ip"]: h for h in client.get("/api/discovered").json()}
+    assert hosts.keys() == pretend_network and hosts["192.168.20.9"]["mac"] == "aa:bb:cc:00:00:09"
+    assert hosts["192.168.2.1"]["kind"] == hosts["192.168.77.1"]["kind"] == "router"
+    # One range again: the others keep their time
+    before = {s["cidr"]: s["scanned"] for s in state["subnets"]}
+    after = {s["cidr"]: s["scanned"] for s in _scan(client, cidr="192.168.77.0/24, 192.168.99.0/28")["subnets"]}
+    assert after.keys() - before.keys() == {"192.168.99.0/28"} and [c for c in before if after[c] != before[c]] == ["192.168.77.0/24"]
+
+
+def test_a_firewall_that_answers_for_everybody(client, pretend_network, monkeypatch):
+    async def always(*_):
+        return 1.0
+    monkeypatch.setattr(probe, "ping", always)
+    assert asyncio.run(subnets._try_common_routers([])) == []
+
+
+def test_large_subnets_are_scanned_where_something_is():
+    big = {"cidr": "10.0.0.0/16", "gateway": "10.0.0.1"}
+    ips = subnets.addresses(big, {"10.0.7.9", "192.168.1.1"})
+    assert len(ips) == 508 and "10.0.0.5" in ips and "10.0.7.200" in ips
+    assert len(subnets.addresses({"cidr": "10.0.0.0/22", "gateway": ""}, set())) == 1022
 
 
 def test_host_that_only_answers_arp_is_found(client, monkeypatch):

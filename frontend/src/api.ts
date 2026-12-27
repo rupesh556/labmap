@@ -39,8 +39,17 @@ export interface SyncState { rev: number; switches: Record<string, Sync>; confli
 export interface PairState { active: string | null; reason: string; down: string[]; answers: boolean | null; history: { device: string; at: number }[] }
 /** The last look at the real network, and what was different from the time before. */
 export interface CheckState { auto: boolean; running: boolean; at: number | null; changes: string[] }
-export interface ScanState { running: boolean; cidr: string; done: number; total: number; found: number; error: string }
-export interface FoundNetwork { cidr: string; router: string }
+export interface ScanState { running: boolean; cidr: string; done: number; total: number; found: number; error: string
+  /** Looking for the subnets by itself, and still busy with that. */
+  whole: boolean; searching: boolean }
+/** `sure`: the size comes from a device in it, and is no guess. `scanned`: when the last scan of it began. */
+export interface Subnet { cidr: string; gateway: string; name: string; vlan: number | null; how: string; sure: boolean; scanned: number | null }
+/** A device on the way from the internet to the ends. Without an id it isn't in the diagram. `port` is on the device above it. */
+export interface TreeNode { id: string; name: string; kind: Kind; ip: string; mac?: string; port: string | null; own_port: string | null
+  mode: 'access' | 'trunk' | null; untagged: number | null; tagged: number[]; more: number; children: TreeNode[] }
+/** Mapping the whole network: how far it is, and what came out the last time. */
+export interface Survey { running: boolean; step: string; error: string; at: number | null; asked: boolean; gear: number; unread: { ip: string; name: string }[]
+  scan: ScanState; subnets: Subnet[]; known: boolean; tree: { roots: TreeNode[]; unplaced: number } }
 export interface Host { id: number; ip: string; mac: string; maker: string; hostname: string; services: Service[]; kind: Kind; hidden: boolean; last_seen: number }
 
 export const api = {
@@ -60,7 +69,9 @@ export const api = {
   readSwitch: (id: string) => call<SyncState>('POST', `/switches/${id}/read`),
   disconnectSwitch: (id: string) => call<SyncState>('DELETE', `/switches/${id}`),
   scan: () => call<ScanState>('GET', '/scan'),
-  networks: () => call<FoundNetwork[]>('GET', '/networks'),
+  survey: () => call<Survey>('GET', '/survey'),
+  startSurvey: (community: string) => call<Survey>('POST', '/survey', { community }),
+  stopSurvey: () => call<Survey>('DELETE', '/survey'),
   startScan: (cidr: string) => call('POST', '/scan', { cidr }),
   stopScan: () => call('DELETE', '/scan'),
   discovered: () => call<Host[]>('GET', '/discovered'),

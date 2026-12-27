@@ -1,0 +1,163 @@
+import asyncio
+import time
+
+import pytest
+
+from app import check, db, identify, probe, scanner, snmp, subnets, survey, switches
+from test_api import anon, client  # noqa: F401  (fixtures)
+
+FW, CORE, FLOOR, PC, PHONE, CAM = [f"00:1b:00:00:00:0{i}" for i in range(1, 7)]
+VLANS = {10: "Office", 20: "Wi-Fi"}
+
+
+def port(n, seen=(), untagged=1, tagged=(), neighbour=None):
+    return {"ifindex": n, "name": f"g{n}", "labels": [f"g{n}"], "group": n, "neighbour": neighbour, "seen": list(seen), "traffic": None,
+            "up": bool(seen), "speed": 1000, "untagged": untagged, "tagged": list(tagged)}
+
+
+SNAPS = {
+    "192.168.1.1": {"ports": [], "vlans": {}, "macs": [FW], "arp": {"192.168.1.1": FW, "192.168.10.5": PC, "192.168.20.6": PHONE},
+                    "subnets": [{"cidr": "192.168.1.0/24", "ip": "192.168.1.1", "vlan": None}, {"cidr": "192.168.10.0/24", "ip": "192.168.10.1", "vlan": 10},
+                                {"cidr": "192.168.20.0/25", "ip": "192.168.20.1", "vlan": 20}]},
+    "192.168.1.2": {"ports": [port(1, [FW], 1, [10, 20]), port(2, [FLOOR, PC, PHONE], 1, [10, 20], {"mac": FLOOR, "name": "", "port": "g8"}), port(3, [CAM], 1)],
+                    "vlans": VLANS | {1: "Default"}, "macs": [CORE], "subnets": [], "arp": {}},
+    "192.168.1.3": {"ports": [port(5, [PC], 10), port(6, [PHONE], 20), port(8, [CORE, FW, CAM], 1, [10, 20], {"mac": CORE, "name": "", "port": "g2"})],
+                    "vlans": VLANS | {1: "Default"}, "macs": [FLOOR], "subnets": [], "arp": {}},
+}
+NAMES = {"192.168.1.1": "Firewall", "192.168.1.2": "Core", "192.168.1.3": "Floor 1"}
+
+
+@pytest.fixture
+def office(monkeypatch):
+    """The firewall also has an address in VLAN 10. One community, which the firewall doesn't know unless `firewall` is on."""
+    alive = {*SNAPS, "192.168.10.1", "192.168.10.5", "192.168.20.6"}
+    office = {"firewall": True, "asked": []}
+
+    async def ping(ip, *_):
+        return 1.0 if ip in alive else None
+
+    async def nothing(*_):
+        return None
+
+    async def name(ip):
+        return ""
+
+    async def routers():
+        return ["192.168.1.1"]
+
+    async def ask(ip, community, gateways):
+        office["asked"].append(ip)
+        same = "192.168.1.1" if ip == "192.168.10.1" else ip
+        if community != "secret" or same not in SNAPS or (same == "192.168.1.1" and not office["firewall"]):
+            return None
+        return {"ip": ip, "kind": "router" if same == "192.168.1.1" else "switch", "name": NAMES[same], "about": "", "community": community, "same": same,
+                "own": [s["ip"] for s in SNAPS[same]["subnets"]]}
+
+    async def read(ip, community, port=161):
+        if ip not in SNAPS or community != "secret":
+            raise snmp.SnmpError("No answer")
+        return SNAPS[ip]
+    monkeypatch.setattr(probe, "ping", ping)
+    monkeypatch.setattr(probe, "tcp", nothing)
+    monkeypatch.setattr(probe, "routers_on_the_way", routers)
+    monkeypatch.setattr(identify, "hostname", name)
+    monkeypatch.setattr(identify, "maker", lambda mac: "")
+    monkeypatch.setattr(scanner, "arp_table", lambda: {"192.168.1.1": FW, "192.168.1.2": CORE, "192.168.1.3": FLOOR})
+    monkeypatch.setattr(subnets, "routes", lambda: [("eth0", subnets.IPv4Network("192.168.1.0/24"), "")])
+    monkeypatch.setattr(subnets, "default_router", lambda: "192.168.1.1")
+    monkeypatch.setattr(survey, "ask", ask)
+    monkeypatch.setattr(switches, "read", read)
+    monkeypatch.setattr(switches, "results", {})
+    monkeypatch.setattr(switches, "found", [])
+    return office
+
+
+def run(client, community="secret"):  # noqa: F811
+    assert client.post("/api/survey", json={"community": community}).status_code == 200
+    end = time.time() + 30
+    while time.time() < end and client.get("/api/survey").json()["running"]:
+        time.sleep(0.05)
+    return client.get("/api/survey").json()
+
+
+def lines(nodes, depth=0):
+    return [x for n in nodes for x in [(depth, n["port"], n["name"], n["ip"], n["untagged"], n["tagged"]), *lines(n["children"], depth + 1)]]
+
+
+def test_maps_the_whole_network(client, office):  # noqa: F811
+    s = run(client)
+    assert s["error"] == "" and s["gear"] == 3 and s["asked"] and s["known"]
+    assert "secret" not in client.get("/api/survey").text
+    assert {x["cidr"]: (x["vlan"], x["gateway"], x["sure"]) for x in s["subnets"]} == {
+        "192.168.1.0/24": (None, "192.168.1.1", True), "192.168.10.0/24": (10, "192.168.10.1", True), "192.168.20.0/25": (20, "192.168.20.1", True)}
+    # From the internet to the ends, port by port, with the VLANs
+    assert lines(s["tree"]["roots"]) == [
+        (0, None, "Internet", "", None, []),
+        (1, "1", "Firewall", "192.168.1.1", None, []),
+        (2, "LAN", "Core", "192.168.1.2", 1, [10, 20]),
+        (3, "g2", "Floor 1", "192.168.1.3", 1, [10, 20]),
+        (4, "g5", "Unknown device", "192.168.10.5", 10, []),
+        (4, "g6", "Unknown device", "192.168.20.6", 20, []),
+        (3, "g3", "Unknown device", "", 1, []),
+    ]
+    # VLAN 20 was only known after the firewall had told, and was scanned all the same
+    assert all(x["scanned"] for x in s["subnets"]) and "192.168.20.6" in {h["ip"] for h in client.get("/api/discovered").json()}
+    assert {h["ip"]: h["mac"] for h in client.get("/api/discovered").json()}["192.168.10.5"] == PC and s["tree"]["unplaced"] == 0
+    doc = client.get("/api/lab").json()["doc"]
+    assert sorted(d["name"] for d in doc["devices"]) == ["Core", "Firewall", "Floor 1", "Internet"] and len(doc["links"]) == 3
+    assert {n["vlan"]: n["subnet"] for n in doc["networks"]}[10] == "192.168.10.0/24"
+    # Again, now with the saved community: nothing twice
+    again = run(client, "")
+    assert again["gear"] == 3 and lines(again["tree"]["roots"]) == lines(s["tree"]["roots"])
+    assert client.get("/api/lab").json()["doc"] == doc
+
+
+def test_what_was_drawn_before_stays(client, office):  # noqa: F811
+    mine = [{"id": "me", "kind": "switch", "name": "My core", "ip": "192.168.1.2", "x": 5, "y": 6}, {"id": "fw", "kind": "router", "name": "My firewall", "ip": "192.168.1.1"},
+            {"id": "web", "kind": "internet", "name": "Provider"}]
+    client.put("/api/lab", json={"rev": 1, "doc": {"devices": mine}})
+    s = run(client)
+    devices = {d["name"]: d for d in client.get("/api/lab").json()["doc"]["devices"]}
+    assert devices.keys() == {"My core", "My firewall", "Provider", "Floor 1"} and (devices["My core"]["x"], devices["My core"]["y"]) == (5, 6)
+    assert [x[2] for x in lines(s["tree"]["roots"])][:4] == ["Provider", "My firewall", "My core", "Floor 1"]
+
+
+def test_without_a_community(client, office):  # noqa: F811
+    s = run(client, "")
+    assert s["error"] == "" and s["gear"] == 0 and not s["asked"] and office["asked"] == []
+    # The router is known all the same, and the rest waits under Discover
+    assert [x[2] for x in lines(s["tree"]["roots"])] == ["Internet", "Router 192.168.1.1"] and s["tree"]["unplaced"] == 4
+
+
+def test_a_firewall_without_snmp_still_gets_its_place(client, office):  # noqa: F811
+    office["firewall"] = False
+    names = [x[:3] for x in lines(run(client)["tree"]["roots"])]
+    assert names[:4] == [(0, None, "Internet"), (1, "1", "Router 192.168.1.1"), (2, "LAN", "Core"), (3, "g2", "Floor 1")]
+
+
+def test_stopping_and_starting_twice(client, office, monkeypatch):  # noqa: F811
+    async def slow(*_):
+        await asyncio.sleep(30)
+    monkeypatch.setattr(probe, "routers_on_the_way", slow)
+    assert client.post("/api/survey", json={}).json()["running"]
+    assert client.post("/api/survey", json={}).status_code == 409 and client.post("/api/scan", json={}).status_code == 409
+    s = client.delete("/api/survey").json()
+    assert not s["running"] and s["error"] == "Stopped" and not client.get("/api/scan").json()["running"]
+    assert not check.running and db.switch_communities() == {}
+
+
+def test_asks_what_a_device_is(monkeypatch):
+    def answers(table):
+        class Reader:
+            def __init__(self, *_): pass
+            async def __aenter__(self): return self
+            async def __aexit__(self, *_): pass
+            async def walk(self, root): return {k[len(root):]: v for k, v in table.items() if k[: len(root)] == root}
+        monkeypatch.setattr(snmp, "Reader", Reader)
+        return asyncio.run(survey.ask("192.168.1.9", "x", {"192.168.1.1"}))
+    about = {survey.SYSTEM + (1, 0): b"Linux host", survey.SYSTEM + (5, 0): b"thing"}
+    two = {switches.IP_MASK + (192, 168, i, 9): bytes([255, 255, 255, 0]) for i in (1, 2)} | {survey.IP_FORWARDING + (0,): 1}
+    assert answers({}) is None and answers(about) is None
+    assert answers(about | two) is None  # a server with Docker, say
+    assert answers(about | two | {survey.SYSTEM + (1, 0): b"SonicWALL"})["kind"] == "router"
+    assert answers(about | {switches.BASE_PORT + (i,): i for i in range(1, 9)})["kind"] == "switch"

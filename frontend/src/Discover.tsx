@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { api, type FoundNetwork, type Host, type ScanState } from './api'
+import { api, type Host, type ScanState } from './api'
 import { KIND_LIST, KINDS, newDevice, type Device, type Kind } from './model'
 import { useStore } from './store'
 
@@ -8,7 +8,6 @@ export function Discover() {
   const [scan, setScan] = useState<ScanState | null>(null)
   const [hosts, setHosts] = useState<Host[]>([])
   const [range, setRange] = useState('')
-  const [networks, setNetworks] = useState<FoundNetwork[]>([])
   const [kinds, setKinds] = useState<Record<number, Kind>>({})
   const [showHidden, setShowHidden] = useState(false)
   const [error, setError] = useState('')
@@ -18,18 +17,12 @@ export function Discover() {
       const [s, h] = await Promise.all([api.scan(), api.discovered()])
       setScan(s)
       setHosts(h)
-      setRange((r) => r || s.cidr)
+      setRange((r) => r || (s.whole ? '' : s.cidr))
     } catch (e) {
       setError((e as Error).message)
     }
   }, [])
   useEffect(() => { void refresh() }, [refresh])
-  useEffect(() => {
-    api.networks().then((found) => {
-      setNetworks(found)
-      setRange((r) => r || (found[0]?.cidr ?? ''))
-    }).catch((e: Error) => setError(e.message))
-  }, [])
   const running = scan?.running ?? false
   useEffect(() => {
     if (!running) return
@@ -43,9 +36,6 @@ export function Discover() {
     await refresh()
   }
   const start = (e: FormEvent) => { e.preventDefault(); void act(() => api.startScan(range)) }
-
-  const chosen = range.split(/[\s,]+/).filter(Boolean)
-  const toggle = (cidr: string) => setRange((chosen.includes(cidr) ? chosen.filter((c) => c !== cidr) : [...chosen, cidr]).join(', '))
 
   const known = (h: Host) => lab.devices.find((d) => (h.mac && d.mac === h.mac) || d.ip === h.ip)
   const visible = hosts.filter((h) => h.hidden === showHidden)
@@ -68,26 +58,15 @@ export function Discover() {
       <div className="page-head"><h1>Discover</h1></div>
       <form className="scan" onSubmit={start}>
         <label className="field"><span>Address ranges</span>
-          <input className="mono" value={range} placeholder="192.168.1.0/24" disabled={running} onChange={(e) => setRange(e.target.value)} />
+          <input className="mono" value={range} placeholder="Empty: find all subnets" disabled={running} onChange={(e) => setRange(e.target.value)} />
         </label>
         {running ? <button type="button" onClick={() => void act(api.stopScan)}>Stop scan</button> : <button className="primary">Scan network</button>}
-        {networks.length > 1 && (
-          <fieldset className="networks" disabled={running}>
-            <legend>You are behind {networks.length} routers. Tick the networks to scan:</legend>
-            {networks.map((n) => (
-              <label key={n.cidr} className="check">
-                <input type="checkbox" checked={chosen.includes(n.cidr)} onChange={() => toggle(n.cidr)} />
-                <span className="mono">{n.cidr}</span> {n.router && <span className="hint">router {n.router}</span>}
-              </label>
-            ))}
-          </fieldset>
-        )}
-        <p className="hint">Scan only networks you are allowed to. Up to 1024 addresses at a time. Wake up phones first: a sleeping one may not answer.</p>
+        <p className="hint">Scan only networks you are allowed to. Leave the field empty and LabMap finds the subnets itself, or enter ranges such as 192.168.1.0/24. Wake up phones first: a sleeping one may not answer.</p>
       </form>
       {error && <p className="error" role="alert">{error}</p>}
       {scan?.error && <p className="error">{scan.error}</p>}
       {running && scan && (
-        <div className="progress"><progress value={scan.done} max={scan.total} /> {scan.done < scan.total ? `${scan.done} of ${scan.total} checked` : 'Looking for silent devices'}, {scan.found} found</div>
+        <div className="progress"><progress value={scan.done} max={scan.total} /> {scan.searching ? 'Finding out which subnets there are' : scan.done < scan.total ? `${scan.done} of ${scan.total} checked` : 'Looking for silent devices'}, {scan.found} found</div>
       )}
       <div className="list-tools">
         <label className="check"><input type="checkbox" checked={showHidden} onChange={(e) => setShowHidden(e.target.checked)} /> Show hidden</label>

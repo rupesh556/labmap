@@ -1,0 +1,209 @@
+"""Finds the subnets of the network by itself, so that nobody has to type them.
+
+Asks, in this order: this server's own network cards and routes, the routers towards the internet, the switches and
+firewalls LabMap follows, and the devices in the diagram. Then it tries the usual router addresses (.1 and .254).
+"""
+
+import asyncio
+import json
+import re
+import socket
+from collections import Counter
+from ipaddress import IPv4Address, IPv4Network
+from pathlib import Path
+
+from . import db, probe, switches
+
+LARGEST = 1024  # addresses in a subnet that is scanned whole
+# Networks inside this server, such as Docker's
+VIRTUAL = re.compile(r"lo$|docker|br-|veth|virbr|cni|flannel|lxc|lxd|podman")
+
+
+def usable(net: IPv4Network) -> bool:
+    return net.is_private and not net.is_loopback and not net.is_link_local and not net.is_unspecified \
+        and not net.overlaps(IPv4Network("0.0.0.0/8")) and 8 <= net.prefixlen <= 30
+
+
+def routes(text: str | None = None) -> list[tuple[str, IPv4Network, str]]:
+    """This server's routes to private networks: card, network and router ("" when it is in the network itself)."""
+    if text is None:
+        try:
+            text = Path("/proc/net/route").read_text()
+        except OSError:
+            return []
+
+    def ip(word: str) -> IPv4Address:
+        return IPv4Address(bytes.fromhex(word)[::-1])
+    found = []
+    for row in (line.split() for line in text.splitlines()[1:]):
+        if len(row) < 8 or VIRTUAL.match(row[0]):
+            continue
+        net = IPv4Network(f"{ip(row[1])}/{ip(row[7])}", strict=False)
+        if usable(net):
+            found.append((row[0], net, "" if row[2] == "00000000" else str(ip(row[2]))))
+    return found
+
+
+def default_router(text: str | None = None) -> str:
+    try:
+        rows = [line.split() for line in (text or Path("/proc/net/route").read_text()).splitlines()[1:]]
+    except OSError:
+        return ""
+    gateways = [str(IPv4Address(bytes.fromhex(r[2])[::-1])) for r in rows if len(r) > 7 and r[1] == r[7] == "00000000"]
+    return next((g for g in gateways if IPv4Address(g).is_private), "")
+
+
+def _own_ip(net: IPv4Network) -> str:
+    """This server's address in `net`. Connecting a UDP socket only picks a route; it sends nothing."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        try:
+            s.connect((str(net[1]), 9))
+            ip = s.getsockname()[0]
+        except OSError:
+            return ""
+    return ip if IPv4Address(ip) in net else ""
+
+
+async def _try_common_routers(known: list[IPv4Network]) -> list[str]:
+    """Routers that answer at .1 or .254 of a network nobody told us about: in 192.168.x.x, and around the known ones."""
+    around = {IPv4Network("192.168.0.0/16")} | {IPv4Network(f"{n[0]}/16", strict=False) for n in known if n.prefixlen >= 16}
+    limit = asyncio.Semaphore(128)
+
+    async def answers(ip: IPv4Address) -> str:
+        async with limit:
+            return str(ip) if await probe.ping(str(ip), 1) is not None else ""
+    found = []
+    for block in sorted(around):
+        nets = [n for n in block.subnets(new_prefix=24) if not any(n.overlaps(k) for k in known)]
+        got = [ip for ip in await asyncio.gather(*(answers(n[i]) for n in nets for i in (1, 254))) if ip]
+        # Something that answers for every address, such as a firewall in between, tells nothing
+        if len({ip.rpartition(".")[0] for ip in got}) <= 100:
+            found += got
+    return found
+
+
+async def find() -> list[dict]:
+    """Every subnet found: its router, name and VLAN when known, how it was found, and whether its size is certain."""
+    found: dict[IPv4Network, dict] = {}
+
+    def add(net: IPv4Network, how: str, gateway: str = "", sure: bool = True, name: str = "", vlan: int | None = None) -> None:
+        if not usable(net):
+            return
+        same = found.get(net)
+        if same is None:
+            # A guess gives way to what is certain, and is dropped where something is known already
+            if not sure and any(net.overlaps(n) for n in found):
+                same = next(f for n, f in found.items() if net.overlaps(n))
+                if gateway and IPv4Address(gateway) in IPv4Network(same["cidr"]):
+                    same["gateway"] = same["gateway"] or gateway
+                return
+            for guess in [n for n, f in found.items() if sure and not f["sure"] and n.overlaps(net)]:
+                gateway = gateway or found.pop(guess)["gateway"]
+                found.pop(guess, None)
+            same = found[net] = {"cidr": str(net), "gateway": "", "name": "", "vlan": None, "how": how, "sure": sure}
+        for key, value in (("gateway", gateway), ("name", name), ("vlan", vlan)):
+            same[key] = same[key] or value
+
+    def around(ip: str) -> IPv4Network:
+        return IPv4Network(f"{ip}/24", strict=False)
+
+    router = default_router()
+    for _, net, gateway in routes():
+        inside = router if router and IPv4Address(router) in net else ""
+        add(net, "This server is in it" if not gateway else f"This server has a route to it through {gateway}", inside)
+    _, doc = await asyncio.to_thread(db.load_lab)
+    device = {d["id"]: d for d in doc["devices"]}
+    for i, r in list(switches.results.items()):
+        if i in device and r["snap"]:
+            for s in r["snap"].get("subnets", []):
+                gateway = s["ip"] if device[i]["kind"] == "router" else ""
+                add(IPv4Network(s["cidr"]), f"{device[i]['name']} is in it", gateway, True, "", s["vlan"])
+    for n in doc["networks"]:
+        if n["subnet"]:
+            add(IPv4Network(n["subnet"]), "Entered in LabMap", "", True, n["name"], n["vlan"])
+    hops = []
+    for hop in await probe.routers_on_the_way():
+        # Providers run their own networks on 10.x and 172.x; past the first such router it's not this network any more
+        if not hop.startswith("192.168.") and not any(IPv4Address(hop) in n for n in found):
+            break
+        hops.append(hop)
+        add(around(hop), "On the way to the internet", hop, False)
+    db.set_setting("hops", json.dumps(hops or [r for r in [router] if r]))
+    for d in doc["devices"]:
+        if d["ip"]:
+            add(around(d["ip"]), f"{d['name']} is in it", d["ip"] if d["kind"] == "router" else "", False)
+    for ip in await _try_common_routers(list(found)):
+        add(around(ip), f"A router answers at {ip}", ip, False)
+    return [found[n] for n in sorted(found)]
+
+
+def addresses(subnet: dict, known: set[str]) -> list[str]:
+    """What to scan of a subnet: all of it, or in a very large one the parts where something is known to be."""
+    net = IPv4Network(subnet["cidr"])
+    if net.num_addresses <= LARGEST:
+        return [str(ip) for ip in net.hosts()]
+    points = {ip for ip in {*known, subnet["gateway"], _own_ip(net)} if ip and IPv4Address(ip) in net}
+    parts = sorted({IPv4Network(f"{ip}/24", strict=False) for ip in points})[:4]
+    return [str(ip) for p in parts for ip in p.hosts() if ip in net]
+
+
+def arp() -> dict[str, str]:
+    """The MAC addresses that followed switches and firewalls know, by IP. Also of subnets this server isn't in."""
+    return {ip: mac for r in list(switches.results.values()) if r["snap"] for ip, mac in r["snap"].get("arp", {}).items()}
+
+
+def add_vlans(subnets: list[dict]) -> None:
+    """The VLAN of each subnet, from the access ports its devices are plugged into."""
+    port_vlan = {mac: p["untagged"] for r in list(switches.results.values()) if r["snap"]
+                 for p in r["snap"]["ports"] if p["untagged"] and not p["tagged"] for mac in p["seen"]}
+    votes: dict[str, Counter] = {s["cidr"]: Counter() for s in subnets}
+    for h in db.list_discovered():
+        for s in subnets:
+            if h["mac"] in port_vlan and IPv4Address(h["ip"]) in IPv4Network(s["cidr"]):
+                votes[s["cidr"]][port_vlan[h["mac"]]] += 1
+    for s in subnets:
+        if s["vlan"] is None and votes[s["cidr"]]:
+            s["vlan"] = votes[s["cidr"]].most_common(1)[0][0]
+
+
+def told(subnets: list[dict]) -> None:
+    """Adds the subnets that followed switches and firewalls have told since, with their VLANs."""
+    _, doc = db.load_lab()
+    router = {d["id"]: d["kind"] == "router" for d in doc["devices"]}
+    for i, r in list(switches.results.items()):
+        for s in (r["snap"] or {}).get("subnets", []) if i in router else []:
+            net = IPv4Network(s["cidr"])
+            same = next((x for x in subnets if IPv4Network(x["cidr"]) == net), None)
+            if same is None:
+                # A guess such as a /24 gives way to what the firewall says
+                guesses = [x for x in subnets if not x["sure"] and IPv4Network(x["cidr"]).overlaps(net)]
+                same = {"cidr": s["cidr"], "gateway": "", "name": "", "vlan": None, "how": "A switch or firewall is in it", "sure": True,
+                        "scanned": min((x["scanned"] for x in guesses if x["scanned"]), default=None)}
+                subnets[:] = [x for x in subnets if x not in guesses] + [same]
+            elif not same["sure"]:
+                same |= {"sure": True, "how": "A switch or firewall is in it"}
+            same["vlan"] = same["vlan"] or s["vlan"]
+            if router[i]:
+                same["gateway"] = same["gateway"] or s["ip"]
+    subnets.sort(key=lambda s: IPv4Network(s["cidr"]))
+
+
+def hops() -> list[str]:
+    """The routers between this server and the internet, nearest first."""
+    return json.loads(db.setting("hops") or "[]")
+
+
+def stored() -> list[dict]:
+    return json.loads(db.setting("subnets") or "[]")
+
+
+def keep(scanned: list[dict], began: float, whole: bool) -> None:
+    """Remembers what was scanned, and when: a device that was seen before that is offline now."""
+    done = [s | {"scanned": began} for s in scanned]
+    if not whole:
+        nets = [IPv4Network(s["cidr"]) for s in done]
+        old = [s | {"scanned": began} if any(IPv4Network(s["cidr"]).subnet_of(n) for n in nets) else s for s in stored()]
+        covered = [IPv4Network(s["cidr"]) for s in old]
+        done = old + [s for s, n in zip(done, nets) if usable(n) and not any(n.overlaps(c) for c in covered)]
+    add_vlans(done)
+    db.set_setting("subnets", json.dumps(sorted(done, key=lambda s: IPv4Network(s["cidr"]))))

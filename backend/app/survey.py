@@ -1,0 +1,401 @@
+"""Maps the whole network in one go: the subnets, the devices, the switches and firewalls with their VLANs and cables,
+and the way from the internet down to every device.
+
+It only reads. Switches and firewalls it can read over SNMP are put in the diagram and followed; so are the routers
+between this server and the internet. Other devices stay under Discover until somebody adds them.
+"""
+
+import asyncio
+import json
+import logging
+import re
+import secrets
+import time
+
+from . import check, db, identify, scanner, snmp, subnets, switches
+from .models import Device, Lab, Port
+
+SYSTEM = (1, 3, 6, 1, 2, 1, 1)
+IP_FORWARDING = (1, 3, 6, 1, 2, 1, 4, 1)
+# Not sent to these: the community is a password of sorts, and they are no switches
+NO_GEAR = {"phone", "pc", "printer", "nas", "camera"}
+GEAR_MAKERS = re.compile(r"sonicwall|cisco|aruba|ubiquiti|netgear|tp-link|d-link|juniper|mikrotik|routerboard|extreme|ruckus|fortinet|zyxel|draytek", re.I)
+SHOWN_PER_PORT = 100
+
+log = logging.getLogger("uvicorn.error")
+progress: dict = {"running": False, "step": "", "error": ""}
+_task: asyncio.Task | None = None
+
+
+async def ask(ip: str, community: str, gateways: set[str]) -> dict | None:
+    """Is this a switch, or a router or firewall? None when it doesn't answer, or is something else."""
+    async with snmp.Reader(ip, community, 161, 1, 2) as r:
+        try:
+            system = await r.walk(SYSTEM)
+            if not system:
+                return None
+            ports = await r.walk(switches.BASE_PORT)
+            base = next(iter((await r.walk(switches.BASE_MAC)).values()), None)
+            own = sorted(".".join(map(str, i)) for i in await r.walk(switches.IP_MASK) if len(i) == 4 and i[0] != 127)
+            forwards = (await r.walk(IP_FORWARDING)).get((0,)) == 1
+        except snmp.SnmpError:
+            return None
+    about = " ".join(switches._text(system.get((1, 0))).split())
+    if len(ports) >= 4:
+        kind = "switch"
+    elif forwards and len(own) >= 2 and (ip in gateways or "linux" not in about.lower()):
+        kind = "router"
+    else:
+        return None
+    name = switches._text(system.get((5, 0)))
+    return {"ip": ip, "kind": kind, "name": name, "about": about[:200], "community": community,
+            "same": switches._mac(base) if kind == "switch" and switches._mac(base) else f"{name} {own}", "own": own}
+
+
+async def _gear(communities: list[str], began: float) -> list[dict]:
+    """Every switch and firewall that answers, once, also when it has an address in many VLANs."""
+    _, doc = await asyncio.to_thread(db.load_lab)
+    hosts = [h for h in await asyncio.to_thread(db.list_discovered) if h["last_seen"] >= began]
+    inside = {d["ip"] for d in doc["devices"] if d["parent"]}
+    entered = {d["ip"] for d in doc["devices"] if d["ip"] and d["kind"] in ("switch", "router", "ap") and not d["parent"]}
+    gateways = {s["gateway"] for s in await asyncio.to_thread(subnets.stored)} | set(subnets.hops())
+    ips = [i for i in dict.fromkeys([*sorted(entered), *(h["ip"] for h in hosts if h["kind"] not in NO_GEAR)]) if i not in inside]
+    limit = asyncio.Semaphore(32)
+
+    async def one(ip: str) -> dict | None:
+        async with limit:
+            for community in communities:
+                if answer := await ask(ip, community, gateways):
+                    return answer
+        return None
+    found: dict[str, dict] = {}
+    for g in await asyncio.gather(*map(one, ips)):
+        if g:
+            first = found.setdefault(g["same"], g)
+            first.setdefault("ips", []).append(g["ip"])
+    return list(found.values())
+
+
+def _add(doc: dict, kind: str, name: str, **more) -> str:
+    device = Device(id=secrets.token_hex(8), kind=kind, name=(name or more.get("ip") or kind)[:100], **more).model_dump()
+    doc["devices"].append(device)
+    return device["id"]
+
+
+def enter(gear: list[dict], hops: list[str]) -> set[str]:
+    """Puts what was found in the diagram and follows it. Returns the devices that are new. What is there already stays."""
+    for _ in range(5):
+        rev, doc = db.load_lab()
+        doc = Lab.model_validate(doc).model_dump()
+        by_ip = {d["ip"]: d["id"] for d in doc["devices"] if d["ip"]}
+        follow, new = {}, set()
+        for g in gear:
+            i = next((by_ip[ip] for ip in [*g["ips"], *g["own"]] if ip in by_ip), None)
+            if i is None:
+                i = _add(doc, g["kind"], g["name"], ip=g["ip"], model=g["about"], check={"method": "ping"})
+                new.add(i)
+            follow[i] = g["community"]
+            by_ip |= dict.fromkeys([*g["ips"], *g["own"]], i)
+        hosts = {h["ip"]: h for h in db.list_discovered()}
+        for hop in hops:
+            if hop not in by_ip:
+                h = hosts.get(hop, {"hostname": "", "mac": ""})
+                same = next((d["id"] for d in doc["devices"] if h["mac"] and d["mac"] == h["mac"]), None)
+                by_ip[hop] = same or _add(doc, "router", h["hostname"].split(".")[0] or f"Router {hop}", ip=hop, mac=h["mac"], check={"method": "ping"})
+                if not same:
+                    new.add(by_ip[hop])
+        if hops and not any(d["kind"] == "internet" for d in doc["devices"]):
+            new.add(_add(doc, "internet", "Internet"))
+        if not new or db.save_lab(rev, Lab.model_validate(doc).model_dump()) is not None:
+            for i, community in follow.items():
+                db.set_switch(i, community)
+            return new
+    raise RuntimeError("the lab kept changing")
+
+
+def _edge(doc: dict) -> dict[str, tuple[str, dict]]:
+    """Where each MAC address is plugged in: the switch port that sees it and has no cable to another switch."""
+    port = {(d["id"], p["ifindex"]): p for d in doc["devices"] for p in d["ports"] if p["ifindex"] is not None}
+    top = {d["id"] for d in doc["devices"] if not d["parent"]}
+    cabled = {(k[e]["device"], k[e]["port"]) for k in doc["links"] for e in "ab"}
+    best: dict[str, tuple[int, str, dict]] = {}
+    for i, r in list(switches.results.items()):
+        if not r["snap"] or i not in top:
+            continue
+        # All ports of a LAG see the same: when one of them has a cable, so has the LAG
+        uplinks = {p["group"] for p in r["snap"]["ports"] if (i, port.get((i, p["ifindex"]), {}).get("id")) in cabled}
+        done = set()
+        for p in r["snap"]["ports"]:
+            if p["group"] in uplinks or p["group"] in done or (i, p["ifindex"]) not in port:
+                continue
+            done.add(p["group"])
+            for mac in p["seen"]:
+                # Seen on several switches: the port with the fewest others is the nearest one
+                if mac not in best or len(p["seen"]) < best[mac][0]:
+                    best[mac] = (len(p["seen"]), i, port[i, p["ifindex"]])
+    return {mac: (i, p) for mac, (_, i, p) in best.items()}
+
+
+def _macs(d: dict) -> set[str]:
+    r = switches.results.get(d["id"])
+    return {d["mac"]} - {""} | set(r["snap"]["macs"] if r and r["snap"] else ())
+
+
+def connect(new: set[str], hops: list[str]) -> None:
+    """Draws the cables of the routers that were just added, and gives everything new its place."""
+    for _ in range(5):
+        rev, doc = db.load_lab()
+        doc = Lab.model_validate(doc).model_dump()
+        device = {d["id"]: d for d in doc["devices"]}
+        edge = _edge(doc)
+
+        def cable(a: str, pa: str, b: str, pb: str) -> None:
+            doc["links"].append({"id": secrets.token_hex(8), "a": {"device": a, "port": pa}, "b": {"device": b, "port": pb}, "label": "", "lacp": False, "auto": True})
+
+        def port(d: dict, name: str, like: dict | None = None) -> str:
+            p = Port(id=secrets.token_hex(8), name=name).model_dump()
+            p |= {k: like[k] for k in ("mode", "speed", "untagged", "tagged")} if like else {}
+            d["ports"].append(p)
+            return p["id"]
+        for i in new & device.keys():
+            d = device[i]
+            at = next((edge[m] for m in sorted(_macs(d)) if m in edge and edge[m][0] != i), None)
+            if d["kind"] == "router" and not d["ports"] and at:
+                cable(i, port(d, "LAN", at[1]), at[0], at[1]["id"])
+        cabled = {k[e]["device"] for k in doc["links"] for e in "ab"}
+        internet = next((d for d in doc["devices"] if d["kind"] == "internet" and d["id"] in new), None)
+        last = _by_ip(doc).get(hops[-1]) if hops else None
+        if internet and last and last["id"] in new and last["kind"] == "router" and internet["id"] not in cabled:
+            cable(internet["id"], port(internet, "1"), last["id"], port(last, "WAN"))
+        _place(doc, new)
+        if not new or db.save_lab(rev, Lab.model_validate(doc).model_dump()) is not None:
+            return
+    raise RuntimeError("the lab kept changing")
+
+
+def _place(doc: dict, new: set[str]) -> None:
+    old = [d for d in doc["devices"] if d["id"] not in new and not d["parent"]]
+    top = max((d["y"] for d in old), default=-420) + 420
+    left = min((d["x"] for d in old), default=0)
+    rows: dict[int, list[str]] = {}
+
+    def walk(node: dict, depth: int) -> None:
+        if node["id"] in new:
+            rows.setdefault(depth, []).append(node["id"])
+        for c in node["children"]:
+            walk(c, depth + 1)
+    for root in tree(doc)["roots"]:
+        walk(root, 0)
+    device = {d["id"]: d for d in doc["devices"]}
+    placed = {i for row in rows.values() for i in row}
+    rows.setdefault(max(rows, default=0) + 1, []).extend(sorted(new & device.keys() - placed))
+    for n, depth in enumerate(sorted(rows)):
+        x = left
+        for i in rows[depth]:
+            device[i] |= {"x": x, "y": top + n * 400}
+            # A switch is as wide as its ports
+            x += max(420, len(device[i]["ports"]) * 27 + 200)
+
+
+def _by_ip(doc: dict) -> dict[str, dict]:
+    """Devices by every address they have: a firewall has one in each VLAN."""
+    found = {}
+    for d in doc["devices"]:
+        r = switches.results.get(d["id"])
+        for ip in [d["ip"], *(s["ip"] for s in (r["snap"].get("subnets", []) if r and r["snap"] else []))]:
+            if ip:
+                found.setdefault(ip, d)
+    return found
+
+
+def tree(doc: dict) -> dict:
+    """From where data comes in to where it ends: internet, firewall, switches port by port, and the devices plugged into them."""
+    device = {d["id"]: d for d in doc["devices"] if not d["parent"]}
+    port = {(d["id"], p["id"]): p for d in device.values() for p in d["ports"]}
+    vlan = {n["id"]: n["vlan"] for n in doc["networks"]}
+    edge = _edge(doc)
+    hosts = db.list_discovered()
+    by_mac = {h["mac"]: h for h in hosts if h["mac"]}
+    arp = {mac: ip for ip, mac in subnets.arp().items()}
+
+    near: dict[str, list[tuple]] = {i: [] for i in device}
+    for k in doc["links"]:
+        for here, far in ((k["a"], k["b"]), (k["b"], k["a"])):
+            near[here["device"]].append((port[here["device"], here["port"]], far["device"], port[far["device"], far["port"]]))
+    # In the diagram without a cable, but a switch sees it
+    mine: dict[str, str] = {}
+    for i, d in device.items():
+        for mac in _macs(d):
+            mine[mac] = i
+        at = next((edge[m] for m in sorted(_macs(d)) if m in edge and edge[m][0] != i), None)
+        if at and not near[i]:
+            near[at[0]].append((at[1], i, None))
+            near[i].append((None, at[0], at[1]))
+
+    def vlans(p: dict | None) -> dict:
+        if not p:
+            return {"mode": None, "untagged": None, "tagged": []}
+        return {"mode": p["mode"], "untagged": vlan.get(p["untagged"]), "tagged": sorted(v for t in p["tagged"] if (v := vlan.get(t)))}
+
+    seen: set[str] = set()
+    placed: set[str] = set()
+
+    def node(i: str, above: dict | None = None, here: dict | None = None) -> dict:
+        d = device[i]
+        # The switch knows the VLANs best, whichever end it is at
+        known = above if above and (above["untagged"] or above["tagged"]) else here
+        return {"id": i, "name": d["name"], "kind": d["kind"], "ip": d["ip"], "port": above and above["name"], "own_port": here and here["name"],
+                **vlans(known), "more": 0, "children": []}
+
+    def grow(roots: list[dict]) -> None:
+        queue = list(roots)
+        while queue:
+            n = queue.pop(0)
+            for above, far, here in near[n["id"]]:
+                if far not in seen:
+                    seen.add(far)
+                    child = node(far, above, here)
+                    n["children"].append(child)
+                    queue.append(child)
+
+    def root(i: str) -> dict:
+        seen.add(i)
+        n = node(i)
+        roots.append(n)
+        grow([n])
+        return n
+
+    def find(i: str, among: list[dict]) -> dict | None:
+        for n in among:
+            if n["id"] == i:
+                return n
+            if got := find(i, n["children"]):
+                return got
+        return None
+    roots: list[dict] = []
+    for i, d in device.items():
+        if d["kind"] == "internet" and i not in seen:
+            root(i)
+    # The routers this server's data really passes, where no cable tells
+    known, above = _by_ip(doc), roots[0]["id"] if roots else None
+    for hop in reversed(subnets.hops()):
+        d = known.get(hop)
+        if not d or d["id"] not in device:
+            continue
+        if d["id"] not in seen:
+            parent = find(above, roots) if above else None
+            if parent:
+                seen.add(d["id"])
+                parent["children"].append(node(d["id"]))
+                grow([parent["children"][-1]])
+            else:
+                root(d["id"])
+        above = d["id"]
+    read = {i for i, r in switches.results.items() if r["snap"]}
+    rank = {"router": 0, "switch": 1}
+    for i in sorted(device, key=lambda i: (rank.get(device[i]["kind"], 2), -len(near[i]))):
+        if i not in seen and (near[i] or i in read or device[i]["kind"] in rank):
+            root(i)
+
+    plugged: dict[tuple[str, str], tuple[dict, list[str]]] = {}
+    for mac, (i, p) in edge.items():
+        if mac not in mine:
+            plugged.setdefault((i, p["id"]), (p, []))[1].append(mac)
+
+    def leaves(n: dict) -> None:
+        for c in n["children"]:
+            leaves(c)
+        order = [p["id"] for p in device[n["id"]]["ports"]]
+        for (i, _), (p, macs) in plugged.items():
+            if i != n["id"]:
+                continue
+            macs.sort(key=lambda m: (m not in by_mac, m))
+            placed.update(macs)
+            for mac in macs[:SHOWN_PER_PORT]:
+                h = by_mac.get(mac, {"hostname": "", "ip": arp.get(mac, ""), "kind": "other", "maker": ""})
+                n["children"].append({"id": "", "name": h["hostname"] or h["maker"] or "Unknown device", "kind": h["kind"], "ip": h["ip"], "mac": mac,
+                                      "port": p["name"], "own_port": None, **vlans(p), "more": 0, "children": []})
+            if len(macs) > SHOWN_PER_PORT:
+                n["children"][-1]["more"] = len(macs) - SHOWN_PER_PORT
+        place = {p["name"]: order.index(p["id"]) for p in device[n["id"]]["ports"]}
+        n["children"].sort(key=lambda c: place.get(c["port"], -1))
+    for r in roots:
+        leaves(r)
+    ips = {d["ip"] for d in doc["devices"]} | {ip for ip, d in known.items()}
+    return {"roots": roots, "unplaced": sum(h["mac"] not in placed and h["mac"] not in mine and h["ip"] not in ips and not h["hidden"] for h in hosts)}
+
+
+async def _run(communities: list[str]) -> None:
+    began = time.time()
+    try:
+        communities = list(dict.fromkeys([*communities, *(await asyncio.to_thread(db.switch_communities)).values()]))
+        new: set[str] = set()
+        ranges = ""  # all there is
+        for _ in range(3):
+            progress["step"] = "scan"
+            scanner.start(ranges)
+            await scanner._task
+            if scanner.state["error"]:
+                progress["error"] = scanner.state["error"]
+                return
+            progress["step"] = "ask"
+            gear = await _gear(communities, began)
+            hops = subnets.hops()
+            new |= await asyncio.to_thread(enter, gear, hops)
+            progress["step"] = "read"
+            while check.running:
+                await asyncio.sleep(0.5)
+            await check.check()
+            await asyncio.to_thread(connect, new, hops)
+            await asyncio.to_thread(_finish, began, gear, bool(communities))
+            # The firewalls may have told of subnets nobody knew: there can be more switches in those
+            ranges, room = "", scanner.MAX_ADDRESSES
+            for s in subnets.stored():
+                size = subnets.IPv4Network(s["cidr"]).num_addresses
+                if s["scanned"] is None and s["sure"] and size <= min(room, subnets.LARGEST):
+                    ranges, room = f"{ranges} {s['cidr']}", room - size
+            if not ranges:
+                break
+    except asyncio.CancelledError:
+        progress["error"] = "Stopped"
+        raise
+    except Exception:
+        log.exception("Mapping the network failed")
+        progress["error"] = "Mapping the network failed; see the server log"
+    finally:
+        progress.update(running=False, step="")
+
+
+def _finish(began: float, gear: list[dict], asked: bool) -> None:
+    # Devices in other subnets than this server's: only the firewall knows their MAC addresses
+    db.fill_macs({ip: (mac, identify.maker(mac)) for ip, mac in subnets.arp().items()})
+    found = subnets.stored()
+    subnets.told(found)
+    subnets.add_vlans(found)
+    db.set_setting("subnets", json.dumps(found))
+    answered = {ip for g in gear for ip in [*g["ips"], *g["own"]]}
+    unread = [{"ip": h["ip"], "name": h["hostname"] or h["maker"]} for h in db.list_discovered()
+              if h["last_seen"] >= began and h["ip"] not in answered and GEAR_MAKERS.search(h["maker"])]
+    db.set_setting("survey", json.dumps({"at": time.time(), "asked": asked, "gear": len(gear), "unread": unread[:50]}))
+
+
+def start(communities: list[str]) -> None:
+    global _task
+    if progress["running"] or scanner.state["running"]:
+        raise RuntimeError("A scan is already running")
+    progress.update(running=True, step="scan", error="")
+    _task = asyncio.create_task(_run(communities))
+
+
+async def stop() -> None:
+    if _task and not _task.done():
+        await scanner.stop()
+        _task.cancel()
+        await asyncio.gather(_task, return_exceptions=True)
+        progress.update(running=False, step="", error="Stopped")
+
+
+def state() -> dict:
+    _, doc = db.load_lab()
+    last = json.loads(db.setting("survey") or '{"at": null, "asked": false, "gear": 0, "unread": []}')
+    return progress | last | {"scan": scanner.state, "subnets": subnets.stored(), "known": bool(db.switch_communities()), "tree": tree(Lab.model_validate(doc).model_dump())}

@@ -46,6 +46,8 @@ def init() -> None:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     with connect() as con:
         con.executescript(SCHEMA)
+        # Found by scanning "0.0.0.0", which only ever was this server itself
+        con.execute("DELETE FROM discovered WHERE ip LIKE '0.%'")
         if "maker" not in [c["name"] for c in con.execute("PRAGMA table_info(discovered)")]:
             con.execute("ALTER TABLE discovered ADD COLUMN maker TEXT NOT NULL DEFAULT ''")
         if "user_rev" not in [c["name"] for c in con.execute("PRAGMA table_info(lab)")]:
@@ -166,6 +168,17 @@ def upsert_discovered(host: dict) -> None:
                 " VALUES (?, ?, ?, ?, ?, ?, ?)",
                 values,
             )
+
+
+def fill_macs(known: dict[str, tuple[str, str]]) -> None:
+    """Adds MAC address and maker, by IP, to devices that were found without."""
+    with connect() as con:
+        taken = {r["mac"] for r in con.execute("SELECT mac FROM discovered")}
+        for r in con.execute("SELECT id, ip FROM discovered WHERE mac = ''").fetchall():
+            mac, maker = known.get(r["ip"], ("", ""))
+            if mac and mac not in taken:
+                taken.add(mac)
+                con.execute("UPDATE discovered SET mac = ?, maker = ? WHERE id = ?", (mac, maker, r["id"]))
 
 
 def list_discovered() -> list[dict]:
