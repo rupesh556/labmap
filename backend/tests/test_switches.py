@@ -212,7 +212,7 @@ def test_a_firewall_tells_its_subnets(client, monkeypatch, quick):  # noqa: F811
     t[switches.IP_NEIGHBOURS + (2, 192, 168, 20, 9)] = bytes(MAC)
     snap = read(t)
     assert snap["ports"] == [] and snap["arp"] == {"192.168.20.9": "aa:bb:cc:00:00:01"} and snap["macs"] == ["aa:bb:cc:00:00:01"]
-    assert snap["subnets"] == [{"cidr": "192.168.1.0/24", "ip": "192.168.1.1", "vlan": None}, {"cidr": "192.168.20.0/23", "ip": "192.168.20.1", "vlan": 20}]
+    assert snap["subnets"] == [{"cidr": "192.168.1.0/24", "ip": "192.168.1.1", "vlan": None, "tagged": False}, {"cidr": "192.168.20.0/23", "ip": "192.168.20.1", "vlan": 20, "tagged": True}]
     # The VLAN gets its subnet, and the ports drawn by hand stay
     lab = copy.deepcopy(LAB)
     lab["networks"][0] |= {"vlan": 20, "subnet": ""}

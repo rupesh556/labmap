@@ -82,6 +82,11 @@ def arp_table(text: str | None = None) -> dict[str, str]:
     return {r[0]: r[3].lower() for r in rows if len(r) >= 6 and int(r[2], 16) & 2 and r[3] != "00:00:00:00:00:00"}
 
 
+async def answers(ip: str) -> bool:
+    """Is something there?"""
+    return any(a is not None for a in await asyncio.gather(probe.ping(ip, 2, 2), *(probe.tcp(ip, p) for p in KNOCK)))
+
+
 async def _whole() -> None:
     """Finds the subnets, then the devices in each."""
     began = time.time()

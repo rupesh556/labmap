@@ -132,8 +132,11 @@ async def _addresses(r: snmp.Reader, names: dict[int, str]) -> tuple[list[dict],
                 if not net.is_private or net.is_loopback or not 8 <= net.prefixlen <= 30:
                     continue
                 # "X0:V20" on a SonicWall, "vlan 20" or "Vlan20" on others
-                vlan = re.search(r"(?:vlan\D{0,3}|:v)(\d{1,4})\b", names.get(on.get(index), ""), re.IGNORECASE)
-                subnets.append({"cidr": str(net), "ip": str(ip), "vlan": int(vlan[1]) if vlan and 1 <= int(vlan[1]) <= 4094 else None})
+                name = names.get(on.get(index), "")
+                vlan = re.search(r"(?:vlan\D{0,3}|:v)(\d{1,4})\b", name, re.IGNORECASE)
+                subnets.append({"cidr": str(net), "ip": str(ip), "vlan": int(vlan[1]) if vlan and 1 <= int(vlan[1]) <= 4094 else None,
+                                # An interface on top of a port, as SonicWall has them, tags its VLAN
+                                "tagged": bool(vlan and vlan[0].lower().startswith(":v"))})
             for index, mac in (await r.walk(IP_NEIGHBOURS)).items():
                 if len(index) == 5 and _mac(mac) and ipaddress.IPv4Address(bytes(index[1:])).is_private:
                     arp[str(ipaddress.IPv4Address(bytes(index[1:])))] = _mac(mac)

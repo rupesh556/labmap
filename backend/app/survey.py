@@ -13,7 +13,7 @@ import re
 import secrets
 import time
 
-from . import check, db, identify, scanner, snmp, subnets, switches
+from . import check, db, history, identify, scanner, snmp, subnets, switches
 from .models import Device, Lab, Port
 
 SYSTEM = (1, 3, 6, 1, 2, 1, 1)
@@ -147,7 +147,7 @@ def enter(gear: list[dict], hops: list[str], gateways: set[str] = frozenset()) -
     raise RuntimeError("the lab kept changing")
 
 
-def _edge(doc: dict) -> dict[str, tuple[str, dict]]:
+def edge_of(doc: dict) -> dict[str, tuple[str, dict]]:
     """Where each MAC address is plugged in: the switch port that sees it and has no cable to another switch."""
     port = {(d["id"], p["ifindex"]): p for d in doc["devices"] for p in d["ports"] if p["ifindex"] is not None}
     top = {d["id"] for d in doc["devices"] if not d["parent"]}
@@ -170,7 +170,7 @@ def _edge(doc: dict) -> dict[str, tuple[str, dict]]:
     return {mac: (i, p) for mac, (_, i, p) in best.items()}
 
 
-def _macs(d: dict) -> set[str]:
+def macs_of(d: dict) -> set[str]:
     r = switches.results.get(d["id"])
     return {d["mac"]} - {""} | set(r["snap"]["macs"] if r and r["snap"] else ())
 
@@ -181,7 +181,7 @@ def connect(new: set[str], hops: list[str]) -> None:
         rev, doc = db.load_lab()
         doc = Lab.model_validate(doc).model_dump()
         device = {d["id"]: d for d in doc["devices"]}
-        edge = _edge(doc)
+        edge = edge_of(doc)
 
         def cable(a: str, pa: str, b: str, pb: str) -> None:
             doc["links"].append({"id": secrets.token_hex(8), "a": {"device": a, "port": pa}, "b": {"device": b, "port": pb}, "label": "", "lacp": False, "auto": True})
@@ -193,7 +193,7 @@ def connect(new: set[str], hops: list[str]) -> None:
             return p["id"]
         for i in new & device.keys():
             d = device[i]
-            at = next((edge[m] for m in sorted(_macs(d)) if m in edge and edge[m][0] != i), None)
+            at = next((edge[m] for m in sorted(macs_of(d)) if m in edge and edge[m][0] != i), None)
             if d["kind"] == "router" and not d["ports"] and at:
                 cable(i, port(d, "LAN", at[1]), at[0], at[1]["id"])
         cabled = {k[e]["device"] for k in doc["links"] for e in "ab"}
@@ -247,7 +247,7 @@ def tree(doc: dict) -> dict:
     device = {d["id"]: d for d in doc["devices"] if not d["parent"]}
     port = {(d["id"], p["id"]): p for d in device.values() for p in d["ports"]}
     vlan = {n["id"]: n["vlan"] for n in doc["networks"]}
-    edge = _edge(doc)
+    edge = edge_of(doc)
     hosts = db.list_discovered()
     by_mac = {h["mac"]: h for h in hosts if h["mac"]}
     arp = {mac: ip for ip, mac in subnets.arp().items()}
@@ -259,9 +259,9 @@ def tree(doc: dict) -> dict:
     # In the diagram without a cable, but a switch sees it
     mine: dict[str, str] = {}
     for i, d in device.items():
-        for mac in _macs(d):
+        for mac in macs_of(d):
             mine[mac] = i
-        at = next((edge[m] for m in sorted(_macs(d)) if m in edge and edge[m][0] != i), None)
+        at = next((edge[m] for m in sorted(macs_of(d)) if m in edge and edge[m][0] != i), None)
         if at and not near[i]:
             near[at[0]].append((at[1], i, None))
             near[i].append((None, at[0], at[1]))
@@ -391,6 +391,7 @@ async def _run(communities: list[str]) -> None:
                     ranges, room = f"{ranges} {s['cidr']}", room - size
             if not ranges:
                 break
+        await history.remember(began)
     except asyncio.CancelledError:
         progress["error"] = "Stopped"
         raise
@@ -431,6 +432,9 @@ async def stop() -> None:
 
 
 def state() -> dict:
+    from . import vlans  # which looks things up here
     _, doc = db.load_lab()
+    doc = Lab.model_validate(doc).model_dump()
     last = json.loads(db.setting("survey") or '{"at": null, "asked": false, "gear": 0, "unread": []}')
-    return progress | last | {"scan": scanner.state, "subnets": subnets.stored(), "known": bool(db.switch_communities()), "tree": tree(Lab.model_validate(doc).model_dump())}
+    return progress | last | {"scan": scanner.state, "subnets": subnets.stored(), "known": bool(db.switch_communities()), "tree": tree(doc),
+                              "vlans": vlans.compare(doc), "history": history.kept()}

@@ -13,6 +13,9 @@ A self-hosted map of your homelab: a diagram that knows ports and VLANs, an inve
 - **3D view**: which way data goes from one device to another, port by port, and between VLANs through the working firewall. Shows what is plugged into
   every switch (also what you never drew), trunk or access with the VLAN IDs, and how much data each cable carries each way
 - **Reads real switches**: ports, VLANs, links and traffic of managed switches over SNMP
+- **Compares the VLANs** on the firewall with those on the switches: a VLAN that is on one side only, tagged on one side and untagged on the other,
+  or lost on a cable on the way
+- **Remembers what it found**: after every mapping you see which devices, subnets, VLANs and cables are new, gone or different. The last 20 are kept
 - **Checks when you ask**: press **Check network** and see what changed since the last time. In between, the picture stays as it was
 - **Cables between switches**: drawn automatically, port to port, and moved when the switches report another port
 - **Racks**: which device is in which unit
@@ -103,6 +106,7 @@ For live reload, run the backend as above and `npm run dev` in `frontend/`.
 | `frontend/src/model.ts` | The same rules in the browser, and the problem finder |
 | `frontend/src/store.ts` | State, undo/redo, autosave |
 | `frontend/src/graph.ts`, `hologram.ts`, `Flow.tsx` | The way data takes, the 3D drawing, and the page around it |
+| `backend/app/vlans.py`, `history.py` | The VLANs of the firewall against the switches, and what changed since the last mapping |
 | `frontend/src/Overview.tsx`, `Infra.tsx` | The overview, and the network in layers |
 | `frontend/src/Diagram.tsx`, `Ports.tsx`, `Racks.tsx`, `Panel.tsx`, `Inventory.tsx`, `Discover.tsx` | The views |
 

@@ -186,6 +186,26 @@ form.survey .hint { flex-basis: 100%; max-width: 90ch; }
 .bars i { height: 8px; border-radius: 4px; background: var(--raised); overflow: hidden; }
 .bars b { display: block; height: 100%; border-radius: 4px; background: var(--flow); }
 .bars em { font-style: normal; text-align: right; font-variant-numeric: tabular-nums; }
+.cards.two { grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr)); align-items: start; }
+.card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; }
+.card-head select { width: auto; max-width: 100%; }
+.card h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font-size: 14px; font-weight: 600; }
+.badge { display: inline-flex; align-items: center; gap: 5px; min-width: 24px; justify-content: center; padding: 2px 8px; border-radius: 6px; background: var(--raised); font-size: 12.5px; font-weight: 600; }
+.badge.bad { color: var(--down); background: color-mix(in srgb, var(--down) 15%, transparent); }
+.badge.good { color: var(--up); background: color-mix(in srgb, var(--up) 15%, transparent); }
+.todo > div { display: flex; align-items: center; gap: 12px; }
+.findings { display: grid; gap: 12px; }
+.findings li { display: flex; align-items: flex-start; gap: 10px; }
+.findings svg { flex: none; margin-top: 3px; color: var(--muted); }
+.findings .bad svg { color: var(--down); }
+.findings span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.changed { display: grid; gap: 7px; }
+.changed li { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.changed svg { flex: none; color: var(--muted); }
+.changed span, .changed button { min-width: 0; overflow-wrap: anywhere; text-align: left; }
+.changed code { margin-left: auto; color: var(--muted); }
+.card details .changed { margin-top: 7px; }
+.card summary { cursor: pointer; margin-top: 7px; color: var(--muted); }
 .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); overflow-x: auto; }
 .tabs button { background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; padding: 9px 14px; color: var(--muted); }
 .tabs [aria-selected=true] { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }

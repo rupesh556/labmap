@@ -1,6 +1,6 @@
-import { MonitorSmartphone, Network, Play, Radar, RefreshCw, Square, Tags, Waypoints } from 'lucide-react'
+import { Check, Info, MonitorSmartphone, Network, Play, Radar, RefreshCw, Square, Tags, TriangleAlert, Waypoints } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
-import { api, type Host, type Survey, type TreeNode } from './api'
+import { api, type Change, type Host, type MapChanges, type Survey, type TreeNode, type VlanCheck } from './api'
 import { KindIcon } from './icons'
 import { Infra } from './Infra'
 import { inSubnet, KINDS, subnetRange, typeLabel } from './model'
@@ -148,6 +148,11 @@ export function Overview() {
             <Infra roots={tree.roots} subnets={subnets} hosts={hosts} />
           </section>
 
+          <div className="cards two">
+            <VlanCard check={survey.vlans} enter={() => { setOpen(true); window.scrollTo({ top: 0 }) }} />
+            <Changes history={survey.history} />
+          </div>
+
           <div className="cards">
             <section className="card">
               <h2>Needs attention</h2>
@@ -219,6 +224,81 @@ export function Overview() {
         </>
       )}
     </main>
+  )
+}
+
+function VlanCard({ check: v, enter }: { check: VlanCheck; enter: () => void }) {
+  const { lab, find } = useStore()
+  const bad = v.found.filter((f) => f.bad).length
+  const ready = v.compared.length > 0 && v.switches > 0
+  return (
+    <section className="card">
+      <div className="card-head">
+        <h2>VLANs: firewall against switches</h2>
+        {ready && <span className={`badge ${bad ? 'bad' : 'good'}`}>{bad ? <><TriangleAlert size={13} aria-hidden /> {bad} {bad === 1 ? 'mismatch' : 'mismatches'}</> : <><Check size={13} aria-hidden /> They match</>}</span>}
+      </div>
+      {ready ? <p className="hint">{v.compared.join(' and ')} compared with {v.switches} {v.switches === 1 ? 'switch' : 'switches'}, as they were last read.</p> : (
+        <div className="todo"><div><span>{v.silent.length && v.switches ? `${v.silent.join(' and ')} answered, but didn’t tell its VLAN numbers, so there is nothing to compare.`
+          : `Not compared yet: LabMap has to read ${v.compared.length || v.silent.length ? 'a switch' : v.switches ? 'the firewall' : 'the firewall and a switch'} over SNMP first.`}</span>
+          <button onClick={enter}>Enter community</button></div></div>
+      )}
+      {v.found.length > 0 && <ul className="findings">{v.found.map((f) => (
+        <li key={f.text} className={f.bad ? 'bad' : ''}>
+          {f.bad ? <TriangleAlert size={16} aria-label="Mismatch" /> : <Info size={16} aria-label="Good to know" />}
+          <span>{f.text}</span>
+          {lab.devices.some((d) => d.id === f.device) && <button onClick={() => find(f.device)}>Show</button>}
+        </li>
+      ))}</ul>}
+    </section>
+  )
+}
+
+const CHANGES: [Change['kind'], string, string][] = [['network', 'Subnets, VLANs and cables', ''], ['new', 'New devices', 'good'], ['gone', 'Not there any more', 'bad'], ['moved', 'Other address', ''], ['back', 'Back again', 'good']]
+const SHOWN = 6
+
+function Changes({ history }: { history: MapChanges[] }) {
+  const [at, setAt] = useState<number | null>(null)
+  const when = (t: number) => new Date(t * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
+  const n = (h: MapChanges) => { const c = h.changes.length + h.more; return c ? `${c} ${c === 1 ? 'change' : 'changes'}` : 'no changes' }
+  const m = history.find((h) => h.at === at) ?? history[0]
+  return (
+    <section className="card">
+      <div className="card-head">
+        <h2>What changed</h2>
+        {history.length > 1 && (
+          <select aria-label="Mapping" value={m.at} onChange={(e) => setAt(Number(e.target.value))}>
+            {history.map((h) => <option key={h.at} value={h.at}>{when(h.at)}: {n(h)}</option>)}
+          </select>
+        )}
+      </div>
+      {!m ? <p className="hint">Nothing to compare with yet. From the next mapping on, this shows what is new, gone or different.</p> : <>
+        <p className="hint">{m.changes.length ? 'Compared with' : 'Nothing changed since'} {when(m.since)}.</p>
+        {CHANGES.map(([kind, title, tone]) => {
+          const list = m.changes.filter((c) => c.kind === kind)
+          return list.length > 0 && (
+            <div key={`${m.at} ${kind}`}>
+              <h3><span className={`badge ${tone}`}>{list.length}</span> {title}</h3>
+              <ChangeList list={list.slice(0, SHOWN)} />
+              {list.length > SHOWN && <details><summary>{list.length - SHOWN} more</summary><ChangeList list={list.slice(SHOWN)} /></details>}
+            </div>
+          )
+        })}
+        {m.more > 0 && <p className="hint">And {m.more} more changes that were not kept.</p>}
+      </>}
+    </section>
+  )
+}
+
+function ChangeList({ list }: { list: Change[] }) {
+  const { lab, find } = useStore()
+  return (
+    <ul className="changed">{list.map((c, i) => (
+      <li key={i}>
+        {c.type && <KindIcon kind={c.type} size={16} />}
+        {lab.devices.some((d) => d.id === c.device) ? <button className="text" onClick={() => find(c.device)}>{c.text}</button> : <span>{c.text}</span>}
+        {c.ip && <code>{c.ip}</code>}
+      </li>
+    ))}</ul>
   )
 }
 

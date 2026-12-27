@@ -1,4 +1,5 @@
 import asyncio
+import copy
 import time
 
 import pytest
@@ -31,7 +32,7 @@ NAMES = {"192.168.1.1": "Firewall", "192.168.1.2": "Core", "192.168.1.3": "Floor
 def office(monkeypatch):
     """The firewall also has an address in VLAN 10. One community, which the firewall doesn't know unless `firewall` is on."""
     alive = {*SNAPS, "192.168.10.1", "192.168.10.5", "192.168.20.6"}
-    office = {"firewall": True, "asked": []}
+    office = {"firewall": True, "asked": [], "alive": alive, "snaps": copy.deepcopy(SNAPS)}
 
     async def ping(ip, *_):
         return 1.0 if ip in alive else None
@@ -56,7 +57,7 @@ def office(monkeypatch):
     async def read(ip, community, port=161):
         if ip not in SNAPS or community != "secret":
             raise snmp.SnmpError("No answer")
-        return SNAPS[ip]
+        return office["snaps"][ip]
     monkeypatch.setattr(probe, "ping", ping)
     monkeypatch.setattr(probe, "tcp", nothing)
     monkeypatch.setattr(probe, "routers_on_the_way", routers)
@@ -162,6 +163,87 @@ def test_gateways_are_one_firewall(client, office, monkeypatch):  # noqa: F811
     run(client)
     devices = {d["name"]: d for d in client.get("/api/lab").json()["doc"]["devices"]}
     assert devices["Firewall"]["addresses"] == ["192.168.10.1", "192.168.20.1", "192.168.40.1"] and "192.168.40.120" in devices
+
+
+def vlan_trouble(client):  # noqa: F811
+    v = client.get("/api/survey").json()["vlans"]
+    assert v["compared"] == ["Firewall"] and v["switches"] == 2 and v["silent"] == []
+    return [(f["text"], f["bad"]) for f in v["found"]]
+
+
+def test_vlans_of_the_firewall_against_the_switches(client, office):  # noqa: F811
+    run(client)
+    assert vlan_trouble(client) == []
+    snaps = office["snaps"]
+    wall, core, floor = [snaps[f"192.168.1.{i}"] for i in (1, 2, 3)]
+
+    def trouble():
+        run(client)
+        return vlan_trouble(client)
+    # On the firewall alone
+    wall["subnets"].append({"cidr": "192.168.40.0/24", "ip": "192.168.40.1", "vlan": 40, "tagged": True})
+    assert trouble() == [("VLAN 40 is on Firewall, but on none of the 2 switches that were read", True)]
+    wall["subnets"].pop()
+    # The port the firewall is plugged into lacks it
+    core["ports"][0] = port(1, [FW], 1, [10])
+    assert trouble() == [("VLAN 20 (Wi-Fi) is on Firewall, but Core port g1, where Firewall is plugged in, doesn't carry it", True)]
+    # Tagged on one side, untagged on the other
+    core["ports"][0] = port(1, [FW], 20, [10])
+    wall["subnets"][2]["tagged"] = True
+    assert trouble() == [("Firewall sends VLAN 20 (Wi-Fi) tagged, but Core port g1 has it untagged", True)]
+    core["ports"][0] = port(1, [FW], 1, [10, 20])
+    # It gets lost between the switches: at one end, then at both
+    link = {"mac": FLOOR, "name": "", "port": "g8"}
+    core["ports"][1] = port(2, [FLOOR, PC, PHONE], 1, [10], link)
+    assert trouble() == [("VLAN 20 (Wi-Fi) from Firewall doesn't reach Floor 1, where ports use it: Core port g2 doesn’t carry it", True)]
+    floor["ports"][2] = port(8, [CORE, FW, CAM], 1, [10], {"mac": CORE, "name": "", "port": "g2"})
+    assert trouble() == [("VLAN 20 (Wi-Fi) from Firewall doesn't reach Floor 1, where ports use it: Core port g2 and Floor 1 port g8 don’t carry it", True)]
+    # Nobody uses it there: then it needn't get there
+    floor["ports"][1] = port(6, [PHONE], 10)
+    assert trouble() == []
+    # On the switches alone: worth knowing, but it may be meant
+    floor["vlans"][50] = "Lab"
+    floor["ports"][1] = port(6, [PHONE], 50)
+    assert trouble() == [("VLAN 50 (Lab) is on 1 port of Floor 1, but no firewall has an address in it: its devices can’t reach other networks", False)]
+
+
+def test_no_firewall_to_compare_with(client, office):  # noqa: F811
+    office["firewall"] = False
+    v = run(client)["vlans"]
+    assert v == {"compared": [], "silent": [], "switches": 2, "found": []}
+
+
+def test_compares_with_the_mapping_before(client, office):  # noqa: F811
+    assert run(client)["history"] == []  # nothing to compare with yet
+    first = run(client)["history"]
+    assert len(first) == 1 and first[0]["changes"] == [] and first[0]["since"] < first[0]["at"]
+
+    office["alive"] -= {"192.168.10.5"}
+    office["alive"] |= {"192.168.1.77", "192.168.20.9"}
+    snaps = office["snaps"]
+    snaps["192.168.1.3"]["vlans"][50] = "Lab"
+    snaps["192.168.1.3"]["ports"][1] = port(6, [PHONE], 50)
+    last = run(client)["history"][0]
+    told = {(c["kind"], c["text"], c.get("ip", "")) for c in last["changes"]}
+    assert told == {("gone", "Unknown device", "192.168.10.5"), ("new", "Unknown device", "192.168.1.77"), ("new", "Unknown device", "192.168.20.9"),
+                    ("network", "VLAN 50 is new on Floor 1", ""), ("network", "Floor 1 port g6: VLAN 50 (was VLAN 20)", "")}
+    # A device that comes back isn't new, and a whole new subnet is one line
+    office["alive"] |= {"192.168.10.5", "192.168.30.1", "192.168.30.7"}
+    snaps["192.168.1.1"]["subnets"].append({"cidr": "192.168.30.0/24", "ip": "192.168.30.1", "vlan": 30})
+    s = run(client)
+    told = {(c["kind"], c["text"], c.get("ip", "")) for c in s["history"][0]["changes"]}
+    assert told == {("back", "Unknown device", "192.168.10.5"), ("network", "New subnet: 192.168.30.0/24, with 1 device", ""), ("network", "VLAN 30 is new on Firewall", "")}
+    assert len(s["history"]) == 3 and [h["at"] for h in s["history"]] == sorted((h["at"] for h in s["history"]), reverse=True)
+
+
+def test_a_sleeping_device_is_not_gone(client, office, monkeypatch):  # noqa: F811
+    run(client)
+    office["alive"] -= {"192.168.10.5"}
+
+    async def answers(ip):
+        return ip == "192.168.10.5"
+    monkeypatch.setattr(scanner, "answers", answers)
+    assert run(client)["history"][0]["changes"] == []
 
 
 def test_stopping_and_starting_twice(client, office, monkeypatch):  # noqa: F811

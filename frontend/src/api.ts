@@ -48,8 +48,13 @@ export interface Subnet { cidr: string; gateway: string; name: string; vlan: num
 export interface TreeNode { id: string; name: string; kind: Kind; ip: string; mac?: string; port: string | null; own_port: string | null
   mode: 'access' | 'trunk' | null; untagged: number | null; tagged: number[]; more: number; children: TreeNode[] }
 /** Mapping the whole network: how far it is, and what came out the last time. */
+/** The VLANs of the firewalls against those of the switches. `silent`: firewalls that were read, but told no VLANs. Not `bad`: it may be meant. */
+export interface VlanCheck { compared: string[]; silent: string[]; switches: number; found: { text: string; device: string; bad: boolean }[] }
+/** One difference between two mappings. `network` is about subnets, VLANs and cables, the others are devices, with their address and type. */
+export interface Change { kind: 'new' | 'back' | 'gone' | 'moved' | 'network'; text: string; device: string; ip?: string; type?: Kind }
+export interface MapChanges { at: number; since: number; changes: Change[]; more: number }
 export interface Survey { running: boolean; step: string; error: string; at: number | null; asked: boolean; gear: number; unread: { ip: string; name: string }[]
-  scan: ScanState; subnets: Subnet[]; known: boolean; tree: { roots: TreeNode[]; unplaced: number } }
+  scan: ScanState; subnets: Subnet[]; known: boolean; tree: { roots: TreeNode[]; unplaced: number }; vlans: VlanCheck; history: MapChanges[] }
 export interface Host { id: number; ip: string; mac: string; maker: string; hostname: string; services: Service[]; kind: Kind; hidden: boolean; last_seen: number }
 
 export const api = {
