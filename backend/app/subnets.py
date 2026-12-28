@@ -18,6 +18,7 @@ from . import db, probe, switches
 ROUTER_PORTS = (443, 80, 22)
 # Where people put switches, servers, cameras and the first of their DHCP range
 USUAL_HOSTS = (2, 3, 5, 10, 11, 20, 50, 100, 101, 150, 200, 250)
+USUAL_NETS = (0, 1, 2, 10, 20, 50, 100)
 LARGEST = 1024  # addresses in a subnet that is scanned whole
 # Networks inside this server, such as Docker's
 VIRTUAL = re.compile(r"lo$|docker|br-|veth|virbr|cni|flannel|lxc|lxd|podman")
@@ -68,34 +69,61 @@ def _own_ip(net: IPv4Network) -> str:
     return ip if IPv4Address(ip) in net else ""
 
 
+def _inside_this_server(text: str | None = None) -> list[IPv4Network]:
+    """The networks of Docker and the like on this server, which are not the user's."""
+    try:
+        rows = [line.split() for line in (text or Path("/proc/net/route").read_text()).splitlines()[1:]]
+    except OSError:
+        return []
+    ip = lambda word: IPv4Address(bytes.fromhex(word)[::-1])  # noqa: E731
+    return [IPv4Network(f"{ip(r[1])}/{ip(r[7])}", strict=False) for r in rows if len(r) > 7 and VIRTUAL.match(r[0]) and r[7] != "00000000"]
+
+
 async def _try_everywhere(known: list[IPv4Network]) -> dict[str, str]:
-    """An address that answers in each network nobody told us about, and how it was found: in 192.168.x.x, and around the known ones.
+    """An address that answers in each private network nobody told us about, and how it was found.
 
     First the usual router addresses. Many firewalls don't answer on those; then the devices behind them still may.
+    All of 192.168.x.x and 172.16.x.x is tried, and what is around the known networks. The rest of 172.x and 10.x is too
+    large for that: it is looked at here and there, and tried where something shows up.
     """
-    around = {IPv4Network("192.168.0.0/16")} | {IPv4Network(f"{n[0]}/16", strict=False) for n in known if n.prefixlen >= 16}
-    limit = asyncio.Semaphore(128)
+    near = {IPv4Network(f"{n[0]}/16", strict=False) for n in known if n.prefixlen >= 16} | {IPv4Network("192.168.0.0/16")}
+    own = _inside_this_server()
+    limit = asyncio.Semaphore(192)
 
-    async def router(ip: str) -> str:
+    async def router(ip: str, hops: int) -> str:
         async with limit:
             # Twice: one lost ping must not hide a whole VLAN
-            if await probe.ping(ip, 1, 2) is not None or any([await probe.tcp(ip, p) is not None for p in ROUTER_PORTS]):
+            if await probe.ping(ip, 1, 2, hops) is not None or any([await probe.tcp(ip, p, 1, hops) is not None for p in ROUTER_PORTS]):
                 return ip
         return ""
 
-    async def host(ip: str) -> str:
+    async def host(ip: str, hops: int) -> str:
         async with limit:
-            return ip if await probe.ping(ip, 1) is not None else ""
-    found = {}
-    for block in sorted(around):
-        nets = [n for n in block.subnets(new_prefix=24) if not any(n.overlaps(k) for k in known)]
-        for ask, places, how in ((router, (1, 254), "A router answers at {}"), (host, USUAL_HOSTS, "{} answers there")):
-            got = {str(IPv4Network(f"{ip}/24", strict=False)): ip for ip in reversed(await asyncio.gather(*(ask(str(n[i])) for n in nets for i in places))) if ip}
+            return ip if await probe.ping(ip, 1, 1, hops) is not None else ""
+    found: dict[str, str] = {}
+
+    async def look(nets: list[IPv4Network], far: bool, steps: list[tuple]) -> dict[str, str]:
+        """Providers use 10.x and 172.x as well. What is `far` counts only on the first router itself, or right behind it."""
+        nets = [n for n in nets if not any(n.overlaps(k) for k in [*known, *own])]
+        out = {}
+        for ask, places, how, hops in steps:
+            got = {str(IPv4Network(f"{ip}/24", strict=False)): ip for ip in reversed(await asyncio.gather(*(ask(str(n[i]), hops if far else 64) for n in nets for i in places))) if ip}
             # Something that answers for every address, such as a firewall in between, tells nothing
             if len(got) > 100:
                 break
-            found |= {ip: how.format(ip) for ip in got.values()}
+            out |= {ip: how.format(ip) for ip in got.values()}
             nets = [n for n in nets if str(n) not in got]
+        return out
+    routers = (router, (1, 254), "A router answers at {}", 1)
+    whole = [(*routers[:3], 2), (host, USUAL_HOSTS, "{} answers there", 2)]
+    wifi = IPv4Network("172.16.0.0/16")
+    sample = [IPv4Network(f"{a}.{b}.0/24") for a in [*(f"172.{x}" for x in range(17, 32)), *(f"10.{x}" for x in range(256))]
+              if IPv4Network(f"{a}.0.0/16") not in near for b in USUAL_NETS]
+    seen = await look(sample, True, [(host, (1,), "A router answers at {}", 1)])
+    for block in sorted(near | {wifi}):
+        found |= await look(list(block.subnets(new_prefix=24)), block not in near, whole)
+    for block in sorted({IPv4Network(f"{ip}/16", strict=False) for ip in seen})[:6]:
+        found |= seen | await look(list(block.subnets(new_prefix=24)), True, [routers])
     return found
 
 

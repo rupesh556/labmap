@@ -3,6 +3,7 @@
 import asyncio
 import ipaddress
 import re
+import socket
 import time
 
 import httpx
@@ -45,15 +46,17 @@ async def routers_on_the_way(hops: int = 4) -> list[str]:
     return [ip for ip in dict.fromkeys(found) if ip and ipaddress.ip_address(ip).is_private]
 
 
-async def tcp(ip: str, port: int, timeout: float = 1) -> float | None:
+async def tcp(ip: str, port: int, timeout: float = 1, hops: int = 64) -> float | None:
+    """How long it takes to connect in ms, or None. It gets no further than `hops` routers."""
     start = time.perf_counter()
-    try:
-        _, writer = await asyncio.wait_for(asyncio.open_connection(ip, port), timeout)
-    except (OSError, asyncio.TimeoutError):
-        return None
-    ms = (time.perf_counter() - start) * 1000
-    writer.close()
-    return ms
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.setblocking(False)
+        s.setsockopt(socket.IPPROTO_IP, socket.IP_TTL, hops)
+        try:
+            await asyncio.wait_for(asyncio.get_running_loop().sock_connect(s, (ip, port)), timeout)
+        except (OSError, asyncio.TimeoutError):
+            return None
+    return (time.perf_counter() - start) * 1000
 
 
 async def http(ip: str, port: int, tls: bool) -> float | None:

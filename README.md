@@ -128,7 +128,7 @@ For live reload, run the backend as above and `npm run dev` in `frontend/`.
 ## Limits
 
 - A scan only sees devices that are awake and reachable. Devices behind a router *further down* can't be reached, so run LabMap there. Guest Wi-Fi usually hides devices from each other.
-- Finding the subnets sends four pings towards 1.1.1.1. In every 192.168.x network, and those near the known ones, it tries .1 and .254 (ping, and ports 443, 80 and 22). Where both are silent, it pings twelve addresses that devices often have.
+- Finding the subnets sends four pings towards 1.1.1.1. In every 192.168.x and 172.16.x network, and those near the known ones, it tries .1 and .254 (ping, and ports 443, 80 and 22). Where both are silent, it pings twelve addresses that devices often have. The rest of 172.x and 10.x is too large: it looks at some usual places there, and goes on where a router answers.
 - A VLAN where nothing answers LabMap can only be found by reading the firewall or a switch over SNMP, or be entered under **Edit VLANs**.
 - Of a subnet with more than 1024 addresses, only the parts where something is known to be are scanned.
 - SNMP v2c sends the community unencrypted. **Map my network** sends it to the devices found, except phones, PCs, printers, storage and cameras.

@@ -262,6 +262,22 @@ def test_a_firewall_that_answers_for_everybody(client, pretend_network, monkeypa
     assert asyncio.run(subnets._try_everywhere([])) == {}
 
 
+def test_finds_networks_in_172_and_10(client, pretend_network, monkeypatch):
+    # The Wi-Fi's own gateway, a VLAN with a silent gateway, two in 10.x, and what belongs to the provider
+    first = {"172.16.8.1", "10.40.0.1", "10.40.77.254"}
+    behind = {"172.16.30.20"}
+    provider = {"172.16.99.1", "10.200.0.1", "172.20.0.1"}
+    tried = []
+
+    async def ping(ip, timeout=1, count=1, hops=64):
+        tried.append(ip)
+        return 1.0 if ip in first or (ip in behind and hops > 1) or (ip in provider and hops > 2) else None
+    monkeypatch.setattr(probe, "ping", ping)
+    monkeypatch.setattr(subnets, "_inside_this_server", lambda: [subnets.IPv4Network("172.17.0.0/16")])
+    assert asyncio.run(subnets._try_everywhere([])).keys() == first | behind
+    assert not any(ip.startswith("172.17.") for ip in tried)
+
+
 def test_large_subnets_are_scanned_where_something_is():
     big = {"cidr": "10.0.0.0/16", "gateway": "10.0.0.1"}
     ips = subnets.addresses(big, {"10.0.7.9", "192.168.1.1"})
