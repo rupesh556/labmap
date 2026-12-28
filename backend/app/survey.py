@@ -21,6 +21,7 @@ IP_FORWARDING = (1, 3, 6, 1, 2, 1, 4, 1)
 # Not sent to these: the community is a password of sorts, and they are no switches
 NO_GEAR = {"phone", "pc", "printer", "nas", "camera"}
 GEAR_MAKERS = re.compile(r"sonicwall|cisco|aruba|ubiquiti|netgear|tp-link|d-link|juniper|mikrotik|routerboard|extreme|ruckus|fortinet|zyxel|draytek", re.I)
+FIREWALLS = re.compile(r"sonicwall|fortigate|fortinet|palo alto|sophos|watchguard|check ?point|pfsense|opnsense", re.I)
 SHOWN_PER_PORT = 100
 
 log = logging.getLogger("uvicorn.error")
@@ -29,38 +30,48 @@ _task: asyncio.Task | None = None
 
 
 async def ask(ip: str, community: str, gateways: set[str]) -> dict | None:
-    """Is this a switch, or a router or firewall? None when it doesn't answer, or is something else."""
+    """Is this a switch, or a router or firewall? None when it doesn't answer. `kind` is empty when it is something else."""
     async with snmp.Reader(ip, community, 161, 1, 2) as r:
         try:
             system = await r.walk(SYSTEM)
-            if not system:
-                return None
-            ports = await r.walk(switches.BASE_PORT)
-            base = next(iter((await r.walk(switches.BASE_MAC)).values()), None)
-            own = sorted(".".join(map(str, i)) for i in await r.walk(switches.IP_MASK) if len(i) == 4 and i[0] != 127)
-            forwards = (await r.walk(IP_FORWARDING)).get((0,)) == 1
         except snmp.SnmpError:
             return None
+        if not system:
+            return None
+        # It is there and lets us in: from here on an old switch gets its time
+        r.timeout, r.tries = 3, 4
+
+        async def table(oid: snmp.Oid) -> dict:
+            try:
+                return await r.walk(oid)
+            except snmp.SnmpError:
+                return {}
+        ports = await table(switches.BASE_PORT)
+        base = next(iter((await table(switches.BASE_MAC)).values()), None)
+        own = sorted(".".join(map(str, i)) for i in await table(switches.IP_MASK) if len(i) == 4 and i[0] != 127)
+        forwards = (await table(IP_FORWARDING)).get((0,)) == 1
     about = " ".join(switches._text(system.get((1, 0))).split())
-    if len(ports) >= 4:
+    # Not every firewall says that it forwards, but then its name tells
+    firewall = bool(FIREWALLS.search(about))
+    if len(ports) >= 4 and not firewall:
         kind = "switch"
-    elif forwards and len(own) >= 2 and (ip in gateways or "linux" not in about.lower()):
+    elif firewall or (len(own) >= 2 and (ip in gateways or (forwards and "linux" not in about.lower()))):
         kind = "router"
     else:
-        return None
+        kind = ""
     name = switches._text(system.get((5, 0)))
     return {"ip": ip, "kind": kind, "name": name, "about": about[:200], "community": community,
-            "same": switches._mac(base) if kind == "switch" and switches._mac(base) else f"{name} {own}", "own": own}
+            "same": switches._mac(base) if kind == "switch" and switches._mac(base) else f"{name} {own or ip}", "own": own}
 
 
-async def _gear(communities: list[str], began: float) -> list[dict]:
-    """Every switch and firewall that answers, once, also when it has an address in many VLANs."""
+async def _gear(communities: list[str], began: float) -> tuple[list[dict], list[dict]]:
+    """Every switch and firewall that answers, once, also when it has an address in many VLANs. And what others said."""
     _, doc = await asyncio.to_thread(db.load_lab)
     hosts = [h for h in await asyncio.to_thread(db.list_discovered) if h["last_seen"] >= began]
     inside = {d["ip"] for d in doc["devices"] if d["parent"]}
     entered = {d["ip"] for d in doc["devices"] if d["ip"] and d["kind"] in ("switch", "router", "ap") and not d["parent"]}
     gateways = {s["gateway"] for s in await asyncio.to_thread(subnets.stored)} | set(subnets.hops())
-    ips = [i for i in dict.fromkeys([*sorted(entered), *(h["ip"] for h in hosts if h["kind"] not in NO_GEAR)]) if i not in inside]
+    ips = [i for i in dict.fromkeys([*sorted(entered), *sorted(gateways - {""}), *(h["ip"] for h in hosts if h["kind"] not in NO_GEAR)]) if i not in inside]
     limit = asyncio.Semaphore(32)
 
     async def one(ip: str) -> dict | None:
@@ -70,11 +81,19 @@ async def _gear(communities: list[str], began: float) -> list[dict]:
                     return answer
         return None
     found: dict[str, dict] = {}
-    for g in await asyncio.gather(*map(one, ips)):
-        if g:
+    others: list[dict] = []
+    likely = entered | gateways | {h["ip"] for h in hosts if GEAR_MAKERS.search(h["maker"])}
+    names = {h["ip"]: h["hostname"] or h["maker"] for h in hosts} | {d["ip"]: d["name"] for d in doc["devices"] if d["ip"]}
+    for ip, g in zip(ips, await asyncio.gather(*map(one, ips))):
+        if g and not g["kind"]:
+            others.append({"ip": ip, "name": g["name"] or names.get(ip, ""), "answered": True, "about": g["about"][:100]})
+        elif not g and communities and ip in likely:
+            others.append({"ip": ip, "name": names.get(ip, ""), "answered": False, "about": ""})
+        elif g:
             first = found.setdefault(g["same"], g)
             first.setdefault("ips", []).append(g["ip"])
-    return list(found.values())
+    told = {ip for g in found.values() for ip in [*g["ips"], *g["own"]]}
+    return list(found.values()), [o for o in others if o["ip"] not in told]
 
 
 def _add(doc: dict, kind: str, name: str, **more) -> str:
@@ -395,7 +414,7 @@ async def _run(communities: list[str]) -> None:
                 progress["error"] = scanner.state["error"]
                 return
             progress["step"] = "ask"
-            gear = await _gear(communities, began)
+            gear, others = await _gear(communities, began)
             hops = subnets.hops()
             gateways = await _gateways(gear, began)
             new |= await asyncio.to_thread(enter, gear, hops, gateways)
@@ -404,7 +423,7 @@ async def _run(communities: list[str]) -> None:
                 await asyncio.sleep(0.5)
             await check.check()
             await asyncio.to_thread(connect, new, hops)
-            await asyncio.to_thread(_finish, began, gear, bool(communities))
+            await asyncio.to_thread(_finish, began, gear, others, bool(communities))
             # The firewalls may have told of subnets nobody knew: there can be more switches in those
             ranges, room = "", scanner.MAX_ADDRESSES
             for s in subnets.stored():
@@ -424,7 +443,7 @@ async def _run(communities: list[str]) -> None:
         progress.update(running=False, step="")
 
 
-def _finish(began: float, gear: list[dict], asked: bool) -> None:
+def _finish(began: float, gear: list[dict], others: list[dict], asked: bool) -> None:
     # Devices in other subnets than this server's: only the firewall knows their MAC addresses
     db.fill_macs({ip: (mac, identify.maker(mac)) for ip, mac in subnets.arp().items()})
     found = subnets.stored()
@@ -434,7 +453,7 @@ def _finish(began: float, gear: list[dict], asked: bool) -> None:
     answered = {ip for g in gear for ip in [*g["ips"], *g["own"]]}
     unread = [{"ip": h["ip"], "name": h["hostname"] or h["maker"]} for h in db.list_discovered()
               if h["last_seen"] >= began and h["ip"] not in answered and GEAR_MAKERS.search(h["maker"])]
-    db.set_setting("survey", json.dumps({"at": time.time(), "asked": asked, "gear": len(gear), "unread": unread[:50]}))
+    db.set_setting("survey", json.dumps({"at": time.time(), "asked": asked, "gear": len(gear), "unread": unread[:50], "others": sorted(others, key=lambda o: o["answered"])[:60]}))
 
 
 def start(communities: list[str]) -> None:
@@ -453,10 +472,35 @@ async def stop() -> None:
         progress.update(running=False, step="", error="Stopped")
 
 
+def reading(doc: dict, others: list[dict]) -> list[dict]:
+    """For every switch and firewall: does LabMap get its data, and if not, why."""
+    followed = switches.targets(doc)
+    rows, known = [], set()
+    for d in doc["devices"]:
+        r = switches.results.get(d["id"])
+        if d["parent"] or (d["id"] not in followed and not (r and r["snap"])):
+            continue
+        known |= {d["ip"], *d["addresses"]}
+        snap = (r and r["snap"]) or {}
+        ports, vlans = len(snap.get("ports", [])), len(snap.get("vlans", {}))
+        nets = snap.get("subnets", [])
+        got = [f"{ports} ports" if ports else "", f"{vlans} VLANs" if vlans else "",
+               f"{len(nets)} subnets, {sum(s['vlan'] is not None for s in nets)} with a VLAN number" if nets and not ports else "",
+               f"{sum(1 for p in snap.get('ports', []) if p['neighbour'])} neighbours by LLDP" if ports else ""]
+        error = r["error"] if r else "Not read yet"
+        rows.append({"id": d["id"], "ip": d["ip"], "name": d["name"], "ok": bool(snap) and not error, "text": error or ", ".join(filter(None, got)) or "It answers, but tells no ports, VLANs or subnets",
+                     "read": r["read"] if r else None})
+    for o in others:
+        if o["ip"] not in known:
+            rows.append({"id": "", "ip": o["ip"], "name": o["name"], "ok": False, "read": None,
+                         "text": f"It answers, but doesn't look like a switch or firewall: {o['about'] or 'it gives no description'}" if o["answered"] else "No answer over SNMP"})
+    return sorted(rows, key=lambda x: (not x["id"], x["ok"]))
+
+
 def state() -> dict:
     from . import vlans  # which looks things up here
     _, doc = db.load_lab()
     doc = Lab.model_validate(doc).model_dump()
     last = json.loads(db.setting("survey") or '{"at": null, "asked": false, "gear": 0, "unread": []}')
-    return progress | last | {"scan": scanner.state, "subnets": subnets.stored(), "known": bool(db.switch_communities()), "tree": tree(doc),
+    return progress | last | {"reading": reading(doc, last.pop("others", [])), "scan": scanner.state, "subnets": subnets.stored(), "known": bool(db.switch_communities()), "tree": tree(doc),
                               "vlans": vlans.compare(doc), "history": history.kept()}

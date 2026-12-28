@@ -81,6 +81,20 @@ def read(table, community="public", **agent):
     return asyncio.run(go())
 
 
+def test_answers_out_of_order():
+    """Some firewalls don't sort their address table, and one that goes round must not keep LabMap busy for ever."""
+    rows = [((1, 3, 9, 2), 0, 1), ((1, 3, 9, 7), 0, 1), ((1, 3, 9, 4), 0, 1)]
+
+    async def go(reader, answers):
+        async def bulk(_):
+            return answers.pop(0)
+        reader._bulk = bulk
+        return await reader.walk((1, 3, 9))
+    end = [((1, 3, 10, 1), 0, 1)]
+    assert set(asyncio.run(go(snmp.Reader("127.0.0.1", "x"), [rows, end]))) == {(2,), (7,), (4,)}
+    assert set(asyncio.run(go(snmp.Reader("127.0.0.1", "x"), [rows, rows]))) == {(2,), (7,), (4,)}
+
+
 @pytest.fixture
 def quick(monkeypatch):
     init = snmp.Reader.__init__

@@ -56,6 +56,7 @@ LAG_OF_PORT = (1, 2, 840, 10006, 300, 43, 1, 2, 1, 1, 13)
 
 ETHERNET, LAG = {6, 62, 69, 117}, 161
 UP, NOT_PRESENT = 1, 6
+PATIENCE = 150  # seconds for one device: old switches need a while for their long tables
 MEASURE = 5  # seconds between the two looks at the counters
 
 # What the last read of each device gave: when, the error, and which ports have a link
@@ -339,7 +340,7 @@ async def sync(device_id: str, ip: str, community: str, since: float = 0) -> Non
     try:
         if not ip or not ipaddress.IPv4Address(ip).is_private:
             raise snmp.SnmpError("Give the switch its private IP address first")
-        snap = await asyncio.wait_for(read(ip, community), 60)
+        snap = await asyncio.wait_for(read(ip, community), PATIENCE)
         await asyncio.to_thread(_store, device_id, snap, since)
         result |= {"read": time.time()} | _shown(snap)
         await asyncio.to_thread(db.keep_seen, "switch", device_id, {"read": result["read"], "snap": snap})

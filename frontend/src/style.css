@@ -581,3 +581,10 @@ td select { min-width: 130px; }
 .pm-table tr.on td { background: var(--raised); }
 .pm-up { fill: var(--accent); }
 .badge.up { margin-left: 8px; color: var(--accent); }
+.reading > summary { cursor: pointer; }
+.reading .badge { margin-left: 8px; }
+.reading ul { margin-top: 12px; display: grid; gap: 8px; }
+.reading li { display: grid; grid-template-columns: 9px minmax(120px, 280px) minmax(0, 1fr); gap: 4px 12px; align-items: baseline; overflow-wrap: anywhere; }
+.reading small { color: var(--muted); }
+.reading .hint { margin-top: 12px; }
+@media (max-width: 600px) { .reading li { grid-template-columns: 9px minmax(0, 1fr); } .reading li > :last-child { grid-column: 2; } }

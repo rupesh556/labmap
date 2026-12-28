@@ -54,6 +54,8 @@ export interface VlanCheck { compared: string[]; silent: string[]; switches: num
 export interface Change { kind: 'new' | 'back' | 'gone' | 'moved' | 'network'; text: string; device: string; ip?: string; type?: Kind }
 export interface MapChanges { at: number; since: number; changes: Change[]; more: number }
 export interface Survey { running: boolean; step: string; error: string; at: number | null; asked: boolean; gear: number; unread: { ip: string; name: string }[]
+  /** Whether the data of each switch and firewall comes in, and if not, why. */
+  reading: { id: string; ip: string; name: string; ok: boolean; text: string; read: number | null }[]
   scan: ScanState; subnets: Subnet[]; known: boolean; tree: { roots: TreeNode[]; unplaced: number }; vlans: VlanCheck; history: MapChanges[] }
 export interface Host { id: number; ip: string; mac: string; maker: string; hostname: string; services: Service[]; kind: Kind; hidden: boolean; last_seen: number }
 

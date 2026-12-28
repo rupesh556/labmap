@@ -162,7 +162,8 @@ class Reader:
             for oid, tag, value in rows:
                 if oid[: len(root)] != root or tag in (0x80, 0x81, 0x82):  # past the end
                     return found
-                if oid <= at:
-                    raise SnmpError("The switch's SNMP answers go round in circles")
+                # Some firewalls and switches don't sort their answers. That is fine, as long as something new comes
+                if oid[len(root) :] in found:
+                    return found
                 found[oid[len(root) :]] = value
                 at = oid

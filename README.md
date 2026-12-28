@@ -58,7 +58,7 @@ To update: `git pull`, then the same command. The data is in `/var/lib/labmap`; 
 
 ## Follow a real switch
 
-LabMap only reads (SNMP v2c, GETBULK); it can't change anything on a switch.
+LabMap only reads (SNMP v2c, GETBULK); it can't change anything on a switch. Under Overview, **Data from your switches and firewalls** tells for each one whether its data comes in, and if not, why.
 
 1. On the switch, turn on SNMP with a **read-only** community, and allow only the computer LabMap runs on. Turn on LLDP too, if the switch has it.
 2. In LabMap, add the switch and enter its IP address.

@@ -92,13 +92,11 @@ export function Overview() {
       )}
       {error && <p className="error" role="alert">{error}</p>}
       {survey.error && !running && <p className="error" role="alert">{survey.error}</p>}
-      {survey.at !== null && !running && survey.gear === 0 && !lab.devices.some((d) => d.uplinks.length) && (
+      {survey.at !== null && !running && survey.gear === 0 && (
         <p className="note">{survey.asked ? 'No switch or firewall answered over SNMP. Check that SNMP v2c is on there, that the community is right, and that this server’s IP address is allowed to ask.'
           : 'No SNMP community was given, so the VLANs, switch ports and cables are not known yet.'}</p>
       )}
-      {!running && survey.unread.length > 0 && (
-        <p className="note">Looks like network equipment, but didn’t answer over SNMP: {survey.unread.map((u) => `${u.name || 'Unknown'} (${u.ip})`).join(', ')}</p>
-      )}
+      {!running && survey.reading.length > 0 && <Reading rows={survey.reading} />}
 
       {mapped && (
         <>
@@ -156,6 +154,26 @@ export function Overview() {
         </>
       )}
     </main>
+  )
+}
+
+/** Is the data coming in? One line for every switch and firewall. */
+function Reading({ rows }: { rows: Survey['reading'] }) {
+  const good = rows.filter((r) => r.ok).length, bad = rows.length - good
+  return (
+    <details className="card reading" open={good === 0 || rows.some((r) => r.id && !r.ok) || undefined}>
+      <summary><b>Data from your switches and firewalls</b> <span className={`badge ${good ? 'good' : 'bad'}`}>{good} read</span>{bad > 0 && <span className="badge">{bad} not read</span>}</summary>
+      <ul>
+        {rows.map((r) => (
+          <li key={r.id || r.ip}>
+            <i className={`dot ${r.ok ? 'up' : 'down'}`} />
+            <span><b>{r.name || r.ip}</b>{r.name && r.name !== r.ip && <> <code>{r.ip}</code></>}</span>
+            <span className={r.ok ? '' : 'error'}>{r.text}{r.read !== null && <small> Last read {new Date(r.read * 1000).toLocaleString()}</small>}</span>
+          </li>
+        ))}
+      </ul>
+      {rows.some((r) => r.text.startsWith('No answer')) && <p className="hint">No answer means one of three things: SNMP v2c is off there, the community is a different one, or it doesn’t allow this server’s IP address.</p>}
+    </details>
   )
 }
 

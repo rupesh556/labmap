@@ -281,10 +281,29 @@ def test_asks_what_a_device_is(monkeypatch):
         return asyncio.run(survey.ask("192.168.1.9", "x", {"192.168.1.1"}))
     about = {survey.SYSTEM + (1, 0): b"Linux host", survey.SYSTEM + (5, 0): b"thing"}
     two = {switches.IP_MASK + (192, 168, i, 9): bytes([255, 255, 255, 0]) for i in (1, 2)} | {survey.IP_FORWARDING + (0,): 1}
-    assert answers({}) is None and answers(about) is None
-    assert answers(about | two) is None  # a server with Docker, say
+    assert answers({}) is None and answers(about)["kind"] == ""
+    assert answers(about | two)["kind"] == ""  # a server with Docker, say
     assert answers(about | two | {survey.SYSTEM + (1, 0): b"SonicWALL"})["kind"] == "router"
+    # A firewall that has one address, or doesn't say that it forwards, is one all the same
+    assert answers({survey.SYSTEM + (1, 0): b"SonicWALL TZ 470"})["kind"] == "router"
     assert answers(about | {switches.BASE_PORT + (i,): i for i in range(1, 9)})["kind"] == "switch"
+
+
+def test_tells_whose_data_comes_in(client, office, monkeypatch):  # noqa: F811
+    normal = survey.ask
+
+    async def ask(ip, community, gateways):
+        if ip == "192.168.1.3":
+            return {"ip": ip, "kind": "", "name": "box", "about": "Some printer", "community": community, "same": ip, "own": []}
+        return await normal(ip, community, gateways)
+    monkeypatch.setattr(survey, "ask", ask)
+    office["firewall"] = False
+    s = run(client)
+    rows = {r["ip"]: (r["ok"], r["text"]) for r in s["reading"]}
+    assert rows["192.168.1.2"][0] and "VLANs" in rows["192.168.1.2"][1]
+    assert rows["192.168.1.1"] == (False, "No answer over SNMP")
+    assert not rows["192.168.1.3"][0] and "Some printer" in rows["192.168.1.3"][1]
+    assert "secret" not in client.get("/api/survey").text
 
 
 def test_what_the_user_told_about_the_build(client):  # noqa: F811
