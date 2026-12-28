@@ -5,6 +5,7 @@ import type { PairState, Subnet, Sync, TreeNode } from './api'
 import { layers } from './Infra'
 import { buildWorld, wayOut } from './landscape'
 import { buildGraph, route, waiting } from './graph'
+import { around, uplinks, ways, wireLabel, wiring } from './wiring'
 import { applyPlan, planRefusal, readPlan } from './plan'
 import { foldGateways, lanes, lanesOn, mainWall, strayGateways } from './lanes'
 import {
@@ -336,4 +337,34 @@ test('what a VLAN is for, where it comes from and its port', () => {
   assert.deepEqual([lanesOn(l, all, 'fw').length, lanesOn(l, all, 's').map((x) => x.vlan)], [3, [20]])
   removeDevice(l, 'fw')
   assert.equal(l.networks[1].source, null)
+})
+
+test('the port map: from which port to which, with the VLANs', () => {
+  const l = lab()
+  l.devices = [newDevice('router', { id: 'fw', name: 'Firewall' }), newDevice('switch', { id: 'a', name: 'Switch A' }), newDevice('switch', { id: 'b', name: 'Switch B' }),
+    newDevice('switch', { id: 'c', name: 'Switch C', uplinks: ['a'] }), newDevice('switch', { id: 'd', name: 'Switch D' })]
+  const port = (d: string, i: number) => l.devices.find((x) => x.id === d)!.ports[i]
+  for (const p of [port('a', 1), port('b', 2)]) Object.assign(p, { mode: 'trunk', untagged: 'lan', tagged: ['iot'] })
+  for (const i of [3, 4, 5]) port('b', i).untagged = 'iot'
+  l.links = [{ id: 'up', a: end(l, 'a', 0), b: end(l, 'fw', 1), label: '', lacp: false, auto: false }, { id: 'ab', a: end(l, 'b', 2), b: end(l, 'a', 1), label: '', lacp: false, auto: false }]
+  const graph = buildGraph(l, {})
+  const map = wiring(l, graph)
+  const card = (id: string) => map.cards.find((c) => c.id === id)!
+  // Switch A port 2 goes down to port 3 of switch B, whichever end the cable was entered from
+  assert.ok(card('fw').y < card('a').y && card('a').y < card('b').y)
+  const wire = map.wires.find((w) => w.edge.id === 'ab')!
+  assert.deepEqual([wire.from.y, wire.to.y], [card('a').y + card('a').h, card('b').y])
+  assert.equal(wireLabel(l, wire.edge), 'Trunk 10, 20')
+  assert.deepEqual(card('b').rows.map((r) => [r.label, r.ports]), [['Uplink', '3 to Switch A'], ['Trunk', '3'], ['20 · IoT', '4-6']])
+  assert.deepEqual(ways(graph, null).map((w) => [w.from, w.port?.name, w.to, w.far?.name]), [['Firewall', 'lan1', 'Switch A', '1'], ['Switch A', undefined, 'Switch C', undefined], ['Switch A', '2', 'Switch B', '3']])
+  assert.deepEqual(ways(graph, 'b').filter((w) => w.to).map((w) => [w.port?.name, w.to, w.far?.name]), [['3', 'Switch A', '2']])
+  assert.deepEqual(ways(graph, null).map((w) => [w.up, w.farUp]), [[false, true], [false, true], [false, true]])
+  assert.deepEqual(ways(graph, 'a').filter((w) => w.up).map((w) => w.port?.name), ['1'])
+  assert.equal(ways(graph, 'b').length, 8)
+  assert.ok(!map.cards.some((c) => c.id === 'd'))
+  assert.deepEqual(uplinks(graph, 'a').map((u) => [u.port?.name, u.to]), [['1', 'Firewall']])
+  assert.deepEqual(uplinks(graph, 'c').map((u) => [u.port, u.to]), [[null, 'Switch A']])
+  assert.deepEqual(wiring(l, around(graph, 'b')).cards.map((c) => c.id).sort(), ['a', 'b'])
+  // No two boxes on top of each other
+  for (const x of map.cards) for (const y of map.cards) assert.ok(x === y || x.x + x.w <= y.x || y.x + y.w <= x.x || x.y + x.h <= y.y || y.y + y.h <= x.y)
 })

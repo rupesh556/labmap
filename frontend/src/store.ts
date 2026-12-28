@@ -5,7 +5,7 @@ import { normalize, removeDevice, type Lab, type Port } from './model'
 
 export type Selection = { type: 'device' | 'link'; id: string } | null
 export type SaveState = 'saved' | 'saving' | 'error' | 'conflict'
-export type View = 'overview' | 'flow' | 'ports' | 'racks' | 'inventory' | 'discover'
+export type View = 'overview' | 'map' | 'flow' | 'ports' | 'racks' | 'inventory' | 'discover'
 
 interface Store {
   lab: Lab

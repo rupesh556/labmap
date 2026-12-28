@@ -12,6 +12,7 @@ A self-hosted map of your homelab: your infrastructure in layers and in 3D, port
   or press **Show VLANs**. **Edit VLANs** says what each one is for, which device it comes from, and its port there
 - **Ports and VLANs**: every switch port with its mode (access or trunk), VLAN, tagged VLANs, speed, uplink mark and what is connected to it.
   Change many ports at once ("1-12, 15"), and see per VLAN which ports are in it. The sockets are drawn like the real ones, in the colour of their VLAN
+- **Port map**: a diagram of every firewall and switch with its ports. Which port goes to which port of which switch, the uplink of each switch, access and trunk ports, and the VLANs on them
 - **3D view, whole network**: the same infrastructure as a colourful landscape, with simulated data on its way to the internet, and the VLANs when asked for
 - **3D view, cables and path**: which way data goes from one device to another, port by port, and between VLANs through the working firewall. Shows what is plugged into
   every switch (also what you never drew), trunk or access with the VLAN IDs, and how much data each cable carries each way

@@ -77,7 +77,8 @@ input::placeholder { color: var(--neutral); }
 .gate-card h2 { font-size: 28px; }
 .gate-card p:not(.error) { color: var(--muted); }
 .gate-card input, .gate-card button { min-height: 44px; font-size: 16px; }
-@media (max-width: 1540px) { .tab span { display: none; } }
+@media (max-width: 1540px) and (min-width: 1181px) { .tab { flex-direction: column; gap: 1px; padding: 6px 9px 4px; font-size: 12px; } }
+@media (max-width: 1180px) { .tab span { display: none; } }
 @media (max-width: 1000px) { .check-network > button span { display: none; } }
 @media (max-width: 860px) {
   .gate { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
@@ -566,3 +567,17 @@ td select { min-width: 130px; }
   .vlan-row > :nth-child(4), .vlan-row > :nth-child(5), .vlan-row > :nth-child(6) { grid-column: 1 / 4; }
   .vlan-row > :last-child { grid-column: 4; grid-row: 1; }
 }
+
+.pm-wire { cursor: pointer; }
+.pm-touch { fill: none; stroke: transparent; stroke-width: 18; }
+.pm-label { cursor: pointer; }
+.pm-label rect { fill: var(--surface); stroke-width: 1.4; }
+.pm-label text { fill: var(--text); font-size: 12.5px; font-weight: 500; }
+.pm-plug rect { fill: var(--front); stroke-width: 1.8; }
+.pm-plug text { fill: var(--text); font-size: 12.5px; font-weight: 600; }
+.pm-plug { pointer-events: none; }
+.pm-row { fill: var(--text); font-size: 12.5px; }
+.pm-table td:nth-last-child(n+1) { white-space: nowrap; }
+.pm-table tr.on td { background: var(--raised); }
+.pm-up { fill: var(--accent); }
+.badge.up { margin-left: 8px; color: var(--accent); }

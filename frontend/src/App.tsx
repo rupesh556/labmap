@@ -1,4 +1,4 @@
-import { ArrowLeftRight, Compass, EthernetPort, LayoutDashboard, LogOut, Moon, Redo2, RefreshCw, Rotate3d, Search, Server, Sun, Table2, Undo2, type LucideIcon } from 'lucide-react'
+import { Cable, ArrowLeftRight, Compass, EthernetPort, LayoutDashboard, LogOut, Moon, Redo2, RefreshCw, Rotate3d, Search, Server, Sun, Table2, Undo2, type LucideIcon } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, setLoggedOutHandler } from './api'
 import { Discover } from './Discover'
@@ -7,6 +7,7 @@ import { KindIcon } from './icons'
 import { Inventory } from './Inventory'
 import { Overview } from './Overview'
 import { Panel } from './Panel'
+import { PortMap } from './PortMap'
 import { PortsView } from './Ports'
 import { Racks } from './Racks'
 import { StatusDot } from './Status'
@@ -91,6 +92,7 @@ function PasswordForm({ setup, onDone }: { setup: boolean; onDone: () => Promise
 
 const VIEWS: { id: View; label: string; Icon: LucideIcon }[] = [
   { id: 'overview', label: 'Overview', Icon: LayoutDashboard },
+  { id: 'map', label: 'Port map', Icon: Cable },
   { id: 'flow', label: '3D view', Icon: Rotate3d },
   { id: 'ports', label: 'Ports', Icon: EthernetPort },
   { id: 'racks', label: 'Racks', Icon: Server },
@@ -167,12 +169,13 @@ function Workspace({ onLogout }: { onLogout: () => void }) {
       </header>
       <div className="body">
         {view === 'overview' && <Overview />}
+        {view === 'map' && <PortMap />}
         {view === 'flow' && <Suspense fallback={<main className="page"><p className="hint">Loading the 3D view…</p></main>}><Flow /></Suspense>}
         {view === 'ports' && <PortsView />}
         {view === 'racks' && <Racks />}
         {view === 'inventory' && <Inventory />}
         {view === 'discover' && <Discover />}
-        {(view === 'ports' ? selected?.type === 'link' : view !== 'flow' && view !== 'overview' && selected) && <Panel />}
+        {(view === 'ports' ? selected?.type === 'link' : view !== 'flow' && view !== 'overview' && view !== 'map' && selected) && <Panel />}
       </div>
       {toast && <div className="toast" role="status">{toast}</div>}
     </div>
