@@ -328,3 +328,44 @@ def test_what_the_user_told_about_the_build(client):  # noqa: F811
     for wrong in ({"networks": [lab["networks"][0] | {"source": "gone"}]}, {"devices": [box("a", "switch", uplinks=["a"])], "networks": []}):
         with pytest.raises(ValueError):
             Lab.model_validate(lab | wrong)
+
+
+def test_connects_one_by_one(client, office, monkeypatch):  # noqa: F811
+    async def ask(ip, community, gateways, *_):
+        if community != "secret" or ip not in {*SNAPS, "192.168.1.9"}:
+            return None
+        kind = {"192.168.1.1": "router", "192.168.1.9": ""}.get(ip, "switch")
+        return {"ip": ip, "kind": kind, "name": NAMES.get(ip, "box"), "about": "Some printer" if not kind else "", "community": community, "same": ip, "own": [s["ip"] for s in SNAPS.get(ip, {"subnets": []})["subnets"]]}
+
+    async def there(ip):
+        return ip != "192.168.1.77"
+    monkeypatch.setattr(survey, "ask", ask)
+    monkeypatch.setattr(scanner, "answers", there)
+
+    def join(ip, community="secret"):
+        r = client.post("/api/connect", json={"ip": ip, "community": community})
+        return r.status_code, r.json()
+    # What is wrong is told in so many words, and nothing is added
+    assert join("8.8.8.8")[0] == join("core")[0] == 400
+    assert "doesn't answer over SNMP" in join("192.168.1.2", "wrong")[1]["detail"]
+    assert "Nothing answers at" in join("192.168.1.77")[1]["detail"] and "Some printer" in join("192.168.1.9")[1]["detail"]
+    assert client.get("/api/lab").json()["doc"]["devices"] == [] and db.switch_communities() == {}
+
+    # A box somebody had drawn becomes the real one, whatever it was taken for
+    client.put("/api/lab", json={"rev": 1, "doc": {"devices": [{"id": "me", "kind": "other", "name": "My core", "ip": "192.168.1.99", "addresses": ["192.168.1.2"]}]}})
+    # In any order: the firewall is first here, and gets its cable once the switch is read
+    for ip in ("192.168.1.1", "192.168.1.3", "192.168.1.2"):
+        code, row = join(ip)
+        assert code == 200 and row["ok"] and row["ip"] == ip and "secret" not in str(row)
+    doc = client.get("/api/lab").json()["doc"]
+    device = {d["id"]: d for d in doc["devices"]}
+    assert sorted(d["name"] for d in device.values()) == ["Firewall", "Floor 1", "Internet", "My core"]
+    assert (device["me"]["kind"], device["me"]["ip"], device["me"]["addresses"]) == ("switch", "192.168.1.2", ["192.168.1.99"])
+    ends = {tuple(sorted((device[k[e]["device"]]["name"], next(p["name"] for p in device[k[e]["device"]]["ports"] if p["id"] == k[e]["port"])) for e in "ab")) for k in doc["links"]}
+    assert ends == {(("Firewall", "LAN"), ("My core", "g1")), (("Floor 1", "g8"), ("My core", "g2"))}
+    assert {s["vlan"] for s in client.get("/api/survey").json()["subnets"]} >= {10, 20}
+    # Once more: the VLANs that came later get their subnet, and nothing is there twice
+    for _ in range(2):
+        assert join("192.168.1.1")[0] == 200
+    again = client.get("/api/lab").json()["doc"]
+    assert (again["devices"], again["links"]) == (doc["devices"], doc["links"])

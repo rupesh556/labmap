@@ -1,4 +1,5 @@
 import asyncio
+import ipaddress
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated
@@ -53,6 +54,11 @@ class SurveyRequest(BaseModel):
 
 
 class SwitchLogin(BaseModel):
+    community: Annotated[str, Field(min_length=1, max_length=100)]
+
+
+class Connect(BaseModel):
+    ip: Annotated[str, Field(max_length=40)]
     community: Annotated[str, Field(min_length=1, max_length=100)]
 
 
@@ -172,6 +178,21 @@ async def read_switch(device_id: str):
 def disconnect_switch(device_id: str):
     db.set_switch(device_id, None)
     return switches.state()
+
+
+@api.post("/connect")
+async def connect(body: Connect):
+    """Connects a switch or firewall by its address, and tells what came in."""
+    ip = body.ip.strip()
+    try:
+        if not ipaddress.IPv4Address(ip).is_private:
+            raise ValueError
+    except ValueError:
+        raise HTTPException(400, "Enter a private address such as 192.168.1.2") from None
+    try:
+        return await survey.join(ip, body.community.strip())
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
 
 
 @api.get("/scan")

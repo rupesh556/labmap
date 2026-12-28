@@ -1,4 +1,5 @@
 // The port map: every switch and firewall with its ports, and which port each cable runs from and to.
+import type { Subnet } from './api'
 import type { Edge, Graph, Node } from './graph'
 import { carries, lanes, lanesOn, laneTitle } from './lanes'
 import { netLabel, portRanges, type Lab, type Port } from './model'
@@ -31,9 +32,9 @@ export function wireLabel(lab: Lab, e: Edge): string {
 }
 
 /** Which ports are access ports of which VLAN, and which are trunks. On a firewall: the VLANs that come from it. */
-export function portRows(lab: Lab, node: Node): Row[] {
+export function portRows(lab: Lab, node: Node, subnets: Subnet[] = []): Row[] {
   if (node.kind === 'router')
-    return lanesOn(lab, lanes(lab, []), node.id).map((l) => ({ color: l.net?.color ?? 'var(--neutral)', label: laneTitle(l), ports: l.port && `Port ${l.port}` }))
+    return lanesOn(lab, lanes(lab, subnets), node.id).map((l) => ({ color: l.net?.color ?? 'var(--neutral)', label: laneTitle(l), ports: l.port && `Port ${l.port}` }))
   if (node.kind !== 'switch') return []
   const names = (mine: Port[]) => portRanges(mine.map((p) => p.name))
   const trunks = node.ports.filter((p) => p.mode === 'trunk')
@@ -62,7 +63,7 @@ export function uplinks(graph: Graph, id: string): { port: Port | null; to: stri
 }
 
 /** Places the network gear in rows, from the internet down, with the cables from port to port. */
-export function wiring(lab: Lab, graph: Graph) {
+export function wiring(lab: Lab, graph: Graph, subnets: Subnet[] = []) {
   const nodes = [...graph.nodes.values()].filter((n) => !n.seen && GEAR.includes(n.kind))
   const here = new Set(nodes.map((n) => n.id))
   const edges = graph.edges.filter((e) => here.has(e.a.node) && here.has(e.b.node))
@@ -76,7 +77,7 @@ export function wiring(lab: Lab, graph: Graph) {
     const plugs = edges.flatMap((e) => (e.a.node === n.id ? [{ edge: e, port: e.a.port, far: e.b.node }] : e.b.node === n.id ? [{ edge: e, port: e.b.port, far: e.a.node }] : []))
     const ups = plugs.filter((p) => tier.get(p.far)! < tier.get(n.id)!), downs = plugs.filter((p) => !ups.includes(p))
     const lead = n.kind === 'switch' || n.kind === 'ap' ? uplinks(graph, n.id) : []
-    const all: Row[] = [...(lead.length ? [{ color: UPLINK, label: 'Uplink', ports: lead.map((u) => `${u.port?.name ?? '?'}${u.to && ` to ${u.to}`}`).join(', ') }] : []), ...portRows(lab, n)], shown = all.slice(0, all.length > MAX_ROWS ? MAX_ROWS - 1 : MAX_ROWS)
+    const all: Row[] = [...(lead.length ? [{ color: UPLINK, label: 'Uplink', ports: lead.map((u) => `${u.port?.name ?? '?'}${u.to && ` to ${u.to}`}`).join(', ') }] : []), ...portRows(lab, n, subnets)], shown = all.slice(0, all.length > MAX_ROWS ? MAX_ROWS - 1 : MAX_ROWS)
     cards.set(n.id, {
       id: n.id, node: n, x: 0, y: 0, w: Math.max(WIDE, ups.length * UP, downs.length * DOWN + 16), h: HEAD + (all.length ? Math.min(all.length, MAX_ROWS) * LINE + 12 : 16),
       rows: shown, more: all.length - shown.length, ups: ups.map((p) => ({ edge: p.edge, port: p.port, x: 0 })), downs: downs.map((p) => ({ edge: p.edge, port: p.port, x: 0 })),

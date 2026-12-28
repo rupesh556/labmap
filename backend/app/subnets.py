@@ -258,6 +258,7 @@ def told(subnets: list[dict]) -> None:
                 same |= {"sure": True, "how": "A switch or firewall is in it"}
             same["vlan"] = same["vlan"] or s["vlan"]
             if router[i]:
+                same["port"] = s.get("port") or same.get("port", "")
                 same["gateway"] = same["gateway"] or s["ip"]
     subnets.sort(key=lambda s: IPv4Network(s["cidr"]))
 

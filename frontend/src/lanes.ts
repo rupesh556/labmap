@@ -43,7 +43,7 @@ export function lanes(lab: Lab, subnets: Subnet[]): Lane[] {
     const told = net?.source ? lab.devices.find((d) => d.id === net.source) : undefined
     const owner = told ?? lab.devices.find((d) => mine.some((s) => s.gateway && (s.gateway === d.ip || d.addresses.includes(s.gateway))))
     const from = owner ?? wall
-    return { id, net, vlan, name, subnets: mine, cidr: mine[0]?.cidr ?? net?.subnet ?? '', from, sure: !!owner, port: net?.port || (net && from ? from.ports.filter((p) => carries(p, net.id)).map((p) => p.name).join(', ') : '') }
+    return { id, net, vlan, name, subnets: mine, cidr: mine[0]?.cidr ?? net?.subnet ?? '', from, sure: !!owner, port: net?.port || mine.find((s) => s.port)?.port || (net && from ? from.ports.filter((p) => carries(p, net.id)).map((p) => p.name).join(', ') : '') }
   }
   const out: Lane[] = [], taken = new Set<string>()
   for (const net of lab.networks) {

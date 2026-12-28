@@ -3,7 +3,10 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { buildGraph, mbit, waiting, type Edge } from './graph'
 import { KindIcon } from './icons'
 import { netLabel, portVlans } from './model'
+import { api, type Subnet } from './api'
 import { useStore } from './store'
+import { StructureButton } from './Structure'
+import { VlanButton } from './Vlans'
 import { around, onCable,  teller, TRUNK, ways, wireLabel, wiring, type Card, type Wire } from './wiring'
 
 const UP = <span className="badge up"><ArrowUp size={12} aria-hidden /> Uplink</span>
@@ -16,14 +19,17 @@ const curve = ({ from, to, level }: Wire) => {
 
 /** Which port is connected to which, and what VLANs run there. */
 export function PortMap() {
-  const { lab, syncs, pairs, lit, toggleLit, setView, find } = useStore()
+  const { lab, rev, syncs, pairs, lit, toggleLit, setView, find } = useStore()
   const readings = JSON.stringify(Object.entries(syncs).map(([id, s]) => [id, s.up, s.seen, s.traffic]))
   const graph = useMemo(() => buildGraph(lab, syncs), [lab, readings]) // eslint-disable-line react-hooks/exhaustive-deps
   const [picked, setPicked] = useState<string | null>(null)
-  const all = useMemo(() => wiring(lab, graph), [lab, graph])
+  // Which VLANs the firewall has, and on which of its ports, is told with the subnets
+  const [subnets, setSubnets] = useState<Subnet[]>([])
+  useEffect(() => { let gone = false; api.survey().then((s) => { if (!gone) setSubnets(s.subnets) }, () => {}); return () => { gone = true } }, [rev])
+  const all = useMemo(() => wiring(lab, graph, subnets), [lab, graph, subnets])
   // Too wide to follow the cables: then only the chosen device with its neighbours
   const large = all.width > 2400
-  const { cards, wires, width, height } = useMemo(() => (large && picked && graph.nodes.has(picked) ? wiring(lab, around(graph, picked)) : all), [all, large, picked, lab, graph])
+  const { cards, wires, width, height } = useMemo(() => (large && picked && graph.nodes.has(picked) ? wiring(lab, around(graph, picked), subnets) : all), [all, large, picked, lab, graph, subnets])
   const loose = lab.devices.filter((d) => !d.parent && ['router', 'switch', 'ap'].includes(d.kind) && !graph.nodes.has(d.id))
   const [cable, setCable] = useState<string | null>(null)
   const at0 = large ? picked : null
@@ -33,16 +39,17 @@ export function PortMap() {
   const at = card?.id ?? null
   const list = useMemo(() => ways(graph, at).filter((w) => !lit || [w.port, w.far].some((p) => p && (p.untagged === lit || p.tagged.includes(lit)))), [graph, at, lit])
   const idle = waiting(lab, pairs, null)
-  const unknown = all.wires.filter((w) => !w.edge.a.port || !w.edge.b.port).length
+  const outside = (e: Edge) => [e.a.node, e.b.node].some((n) => graph.nodes.get(n)?.kind === 'internet')
+  const unknown = all.wires.filter((w) => (!w.edge.a.port || !w.edge.b.port) && !outside(w.edge)).length
   const net = lab.networks.find((n) => n.id === lit)
   const measured = list.some((w) => w.out !== null || w.in !== null)
 
   if (!cards.length)
     return (
       <main className="page">
-        <h1>Port map</h1>
-        <p className="hint">No cable is known yet. LabMap reads the ports, VLANs and cables from your switches over SNMP: enter their community under Overview.</p>
-        <div className="row"><button className="primary" onClick={() => setView('overview')}>Go to Overview</button></div>
+        <h1>Diagram</h1>
+        <p className="hint">Nothing is connected yet. Connect your core switch or firewall, and its ports, VLANs and cables show up here.</p>
+        <div className="row"><button className="primary" onClick={() => setView('connect')}>Connect a switch or firewall</button><StructureButton>Or draw it by hand</StructureButton></div>
       </main>
     )
   const color = (e: Edge) => {
@@ -55,16 +62,16 @@ export function PortMap() {
 
   return (
     <main className="page port-map">
-      <div className="page-head"><div><h1>Port map</h1><span className="hint">Which port goes to which, and the VLANs on it</span></div>{large && card && <button onClick={() => pick(null)}>Show the whole network</button>}</div>
+      <div className="page-head"><div><h1>Diagram</h1><span className="hint">Which port goes to which, and the VLANs on it</span></div>{large && card && <button onClick={() => pick(null)}>Show the whole network</button>}<div className="row"><StructureButton>Change the structure</StructureButton><VlanButton>Edit VLANs</VlanButton></div></div>
       {lab.networks.length > 0 && (
         <div className="vlan-chips" role="group" aria-label="Show one VLAN">
           {[...lab.networks].sort((a, b) => (a.vlan ?? 5000) - (b.vlan ?? 5000)).map((n) => <button key={n.id} aria-pressed={lit === n.id} onClick={() => { setCable(null); toggleLit(n.id) }}><i className="swatch" style={{ background: n.color }} /> {netLabel(n)}</button>)}
         </div>
       )}
-      {unknown > 0 && <p className="note">On {unknown} {unknown === 1 ? 'cable' : 'cables'} a port is not known, shown as “?”. LabMap learns it when it reads the switch over SNMP (Overview, Map again), or connect the ports yourself under Inventory.</p>}
+      {unknown > 0 && <p className="note">On {unknown} {unknown === 1 ? 'cable' : 'cables'} a port is not known, shown as “?”. LabMap learns it when you connect the switches at both ends under Connect. Or click a device, press Open details, and enter the cable yourself.</p>}
       <section className="map-card">
         <div className="infra" ref={frame}>
-          <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} role="group" aria-label="Port map. The same cables are listed below.">
+          <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} role="group" aria-label="Diagram. The same cables are listed below.">
             {wires.map((w) => {
               const on = seen(w.edge), path = curve(w), off = idle.has(w.edge.a.node) || idle.has(w.edge.b.node)
               const total = (w.edge.there ?? 0) + (w.edge.back ?? 0)
@@ -127,7 +134,7 @@ export function PortMap() {
       {loose.length > 0 && (
         <section className="card">
           <h2><Cable size={16} aria-hidden /> No cable known yet</h2>
-          <p className="hint">LabMap can’t tell where these are plugged in until it reads them, or the switch above them, over SNMP.</p>
+          <p className="hint">LabMap can’t tell where these are plugged in until these switches are connected under Connect.</p>
           <div className="vlan-chips">{loose.map((d) => <button key={d.id} onClick={() => find(d.id)}><KindIcon kind={d.kind} size={14} /> {d.name}</button>)}</div>
         </section>
       )}

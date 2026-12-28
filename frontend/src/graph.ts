@@ -67,6 +67,8 @@ export function buildGraph(lab: Lab, syncs: Record<string, Sync>): Graph {
       edges.push({ id: `seen ${id}`, a: { node: d.id, port: p }, b: { node: id, port: null }, there: t?.[1] ?? null, back: t?.[0] ?? null })
     }
   }
+  // What LabMap reads is shown, also before a cable is known
+  for (const d of lab.devices) if (syncs[d.id]?.read && !d.parent && !nodes.has(d.id)) add(d.id, d.name, d.kind, d.ports, { device: d })
   for (const n of nodes.values()) {
     const up = syncs[n.id]?.up
     if (up) n.lights = n.ports.map((p) => (p.ifindex !== null && up[p.ifindex] ? (p.mode === 'access' && colorOf(p.untagged)) || '#ffffff' : null))

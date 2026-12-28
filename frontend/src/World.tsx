@@ -77,7 +77,7 @@ export function WorldView({ tabs }: { tabs: React.ReactNode }) {
       <main className="page">
         <h1>3D view</h1>
         <p className="hint">LabMap doesn’t know your network yet.</p>
-        <p><button className="primary" onClick={() => setView('overview')}>Map my network</button></p>
+        <p><button className="primary" onClick={() => setView('connect')}>Connect a switch or firewall</button></p>
       </main>
     )
   const nameOf = (id: string) => world.graph.nodes.get(id)?.name ?? ''
@@ -107,7 +107,7 @@ export function WorldView({ tabs }: { tabs: React.ReactNode }) {
         <h2>Whole network</h2>
         <p className="hint">The lights are a simulation: they show the way data takes to the internet, not how much.</p>
         <div className="row"><StructureButton>Change the structure</StructureButton><VlanButton>Edit VLANs</VlanButton></div>
-        {world.loose > 0 && <p className="note">The cables of {world.loose} {world.loose === 1 ? 'switch are' : 'switches are'} not known yet, so {world.loose === 1 ? 'it stands' : 'they stand'} together. <StructureButton className="text">Tell how they are connected</StructureButton>, or let LabMap read them over SNMP.</p>}
+        {world.loose > 0 && <p className="note">The cables of {world.loose} {world.loose === 1 ? 'switch are' : 'switches are'} not known yet, so {world.loose === 1 ? 'it stands' : 'they stand'} together. <StructureButton className="text">Tell how they are connected</StructureButton>, or connect them under Connect.</p>}
 
         {node && node.device && (
           <section>

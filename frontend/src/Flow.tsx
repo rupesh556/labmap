@@ -80,7 +80,7 @@ function Cables({ tabs }: { tabs: React.ReactNode }) {
       <main className="page">
         <h1>3D view</h1>
         {tabs}
-        <p className="hint">Nothing is connected yet. Connect a port under Inventory, or let LabMap follow a real switch under Ports.</p>
+        <p className="hint">Nothing is connected yet. Connect your firewall and switches first, under Connect.</p>
       </main>
     )
 
@@ -125,7 +125,7 @@ function Cables({ tabs }: { tabs: React.ReactNode }) {
             })}
           </ol>
         ) : <p className="hint">{from === to ? 'Choose two different devices.' : 'No way found: a cable is missing, or a port on the way doesn’t carry this VLAN.'}</p>}
-        <p className="hint">Answers come back the same way. {measured ? `Small lights are data measured at the last check${check?.at && !check.auto ? `, ${new Date(check.at * 1000).toLocaleString()}` : ''}.` : 'To see how much data each cable carries, follow the switches under Ports and check the network.'}</p>
+        <p className="hint">Answers come back the same way. {measured ? `Small lights are data measured at the last check${check?.at && !check.auto ? `, ${new Date(check.at * 1000).toLocaleString()}` : ''}.` : 'To see how much data each cable carries, connect the switches under Connect.'}</p>
 
         {lab.pairs.map((p) => {
           const active = failed === p.primary ? p.standby : failed === p.standby ? p.primary : pairs[p.id]?.active ?? null

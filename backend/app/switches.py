@@ -138,7 +138,8 @@ async def _addresses(r: snmp.Reader, names: dict[int, str]) -> tuple[list[dict],
                 vlan = re.search(r"(?:vlan\D{0,3}|:v)(\d{1,4})\b", name, re.IGNORECASE)
                 subnets.append({"cidr": str(net), "ip": str(ip), "vlan": int(vlan[1]) if vlan and 1 <= int(vlan[1]) <= 4094 else None,
                                 # An interface on top of a port, as SonicWall has them, tags its VLAN
-                                "tagged": bool(vlan and vlan[0].lower().startswith(":v"))})
+                                "tagged": bool(vlan and vlan[0].lower().startswith(":v")),
+                                "port": name.partition(":")[0][:60]})
             for index, mac in (await r.walk(IP_NEIGHBOURS)).items():
                 if len(index) == 5 and _mac(mac) and ipaddress.IPv4Address(bytes(index[1:])).is_private:
                     arp[str(ipaddress.IPv4Address(bytes(index[1:])))] = _mac(mac)

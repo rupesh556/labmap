@@ -1,9 +1,8 @@
-import { ArrowUp, ChevronDown, ExternalLink, Plus, Trash2, X } from 'lucide-react'
+import { ArrowUp, ChevronDown, Plus, Trash2, X } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { KindIcon } from './icons'
 import {
-  descendants, findPort, freeUnit, isIp, isMac, isUrl, linkAt, linkRefusal, netLabel, newDevice, newPort, pairOf, parallelCables, rackRefusal,
-  removePort, setMode, setParent, setTagged, setUntagged, speedLabel, SPEEDS, uid, type CheckMethod, type Device, type End, type Kind, type Lab, type Link, type Pair, type Port, type PortMode, type PortType,
+  descendants, findPort, isIp, isMac, linkAt, linkRefusal, netLabel, newPort, pairOf, parallelCables,   removePort, setMode, setTagged, setUntagged, speedLabel, SPEEDS, uid, type Device, type End, type Lab, type Link, type Pair, type Port, type PortMode, type PortType,
 } from './model'
 import { deleteSelected, isSynced, useStore } from './store'
 import { TypeSelect } from './Types'
@@ -46,7 +45,6 @@ function Select({ label, value, onChange, children }: { label: string; value: st
 
 const needed = (v: string) => (v ? null : 'Enter a name')
 const optional = (ok: (v: string) => boolean, message: string) => (v: string) => (!v || ok(v) ? null : message)
-const portNumber = (v: string) => (/^\d+$/.test(v) && Number(v) >= 1 && Number(v) <= 65535 ? null : 'Enter a port from 1 to 65535')
 
 export function Panel() {
   const { lab, selected, select } = useStore()
@@ -61,18 +59,9 @@ export function Panel() {
 }
 
 function DevicePanel({ d, lab }: { d: Device; lab: Lab }) {
-  const { change, select } = useStore.getState()
+  const { change } = useStore.getState()
   const edit = (f: (x: Device) => void) => change((l) => f(l.devices.find((x) => x.id === d.id)!))
-  const inside = new Set([d.id, ...descendants(lab, d.id).map((x) => x.id)])
-  const guests = lab.devices.filter((x) => x.parent === d.id)
-  const method = d.check.method
-
-  function addGuest(kind: Kind) {
-    const guest = newDevice(kind, { parent: d.id, name: kind === 'vm' ? 'New VM' : 'New container' })
-    change((l) => { l.devices.push(guest) })
-    select({ type: 'device', id: guest.id })
-  }
-
+  const inside = descendants(lab, d.id).length
   return (
     <>
       <h2><KindIcon kind={d.kind} /> {d.name}</h2>
@@ -87,25 +76,6 @@ function DevicePanel({ d, lab }: { d: Device; lab: Lab }) {
         </div>
       )}
       <Field label="MAC address" mono value={d.mac} placeholder="aa:bb:cc:dd:ee:ff" check={optional(isMac, 'Enter six pairs such as aa:bb:cc:dd:ee:ff')} onCommit={(v) => edit((x) => { x.mac = v.toLowerCase() })} />
-      <Select label="Runs on" value={d.parent ?? ''} onChange={(v) => change((l) => setParent(l, d.id, v || null))}>
-        <option value="">Its own hardware</option>
-        {lab.devices.filter((x) => !inside.has(x.id) && x.kind !== 'internet').map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
-      </Select>
-
-      <section>
-        <h3>Status check</h3>
-        <div className="row">
-          <Select label="Method" value={method} onChange={(v) => edit((x) => { x.check = { method: v as CheckMethod, port: v === 'tcp' ? x.check.port ?? 22 : null } })}>
-            <option value="none">Off</option><option value="ping">Ping</option><option value="tcp">TCP port</option>
-            <option value="http">HTTP</option><option value="https">HTTPS</option>
-          </Select>
-          {['tcp', 'http', 'https'].includes(method) && (
-            <Field label="Port" mono value={d.check.port?.toString() ?? ''} placeholder={{ http: '80', https: '443' }[method as string]}
-              check={(v) => (!v && method !== 'tcp' ? null : portNumber(v))} onCommit={(v) => edit((x) => { x.check.port = v ? Number(v) : null })} />
-          )}
-        </div>
-        {method !== 'none' && (d.ip ? <CheckResult id={d.id} /> : <p className="hint">Enter an IP address to start checking.</p>)}
-      </section>
 
       {(d.kind === 'router' || pairOf(lab, d.id)) && <Failover d={d} lab={lab} />}
       {!d.parent && d.kind !== 'internet' && (
@@ -122,29 +92,12 @@ function DevicePanel({ d, lab }: { d: Device; lab: Lab }) {
         </section>
       )}
       {!d.parent && <Ports d={d} lab={lab} />}
-      {!d.parent && lab.racks.length > 0 && <RackPlace d={d} lab={lab} />}
 
       <section>
-        <h3>Runs on this device</h3>
-        {guests.map((g) => (
-          <button key={g.id} className="line" onClick={() => select({ type: 'device', id: g.id })}><KindIcon kind={g.kind} size={15} /> {g.name}</button>
-        ))}
-        <div className="row">
-          <button onClick={() => addGuest('vm')}><Plus size={14} aria-hidden /> VM</button>
-          <button onClick={() => addGuest('container')}><Plus size={14} aria-hidden /> Container</button>
-        </div>
-      </section>
-
-      <section>
-        <h3>Details</h3>
         <Field label="Model" value={d.model} onCommit={(v) => edit((x) => { x.model = v })} />
-        <Field label="Operating system" value={d.os} onCommit={(v) => edit((x) => { x.os = v })} />
-        <Field label="Web page" value={d.url} placeholder="https://…" check={optional(isUrl, 'Start with http:// or https://')} onCommit={(v) => edit((x) => { x.url = v })} />
-        {isUrl(d.url) && <a href={d.url} target="_blank" rel="noreferrer">Open web page <ExternalLink size={13} aria-hidden /></a>}
-        {d.services.length > 0 && <p className="hint">Services found: {d.services.map((s) => `${s.name} :${s.port}`).join(', ')}</p>}
         <Field label="Notes" multiline max={10000} value={d.notes} onCommit={(v) => edit((x) => { x.notes = v })} />
       </section>
-      <button className="danger" onClick={deleteSelected}><Trash2 size={15} aria-hidden /> Delete device{guests.length ? ` and ${inside.size - 1} inside it` : ''}</button>
+      <button className="danger" onClick={deleteSelected}><Trash2 size={15} aria-hidden /> Delete device{inside > 0 ? ` and ${inside} inside it` : ''}</button>
     </>
   )
 }
@@ -165,7 +118,7 @@ function Failover({ d, lab }: { d: Device; lab: Lab }) {
             <option value="">Nobody</option>
             {free.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
           </Select>
-        ) : <p className="hint">If a second firewall takes over when this one fails, add it under Inventory first.</p>}
+        ) : <p className="hint">If a second firewall takes over when this one fails, connect it first, or enter it under Change the structure.</p>}
       </section>
     )
   }
@@ -201,45 +154,8 @@ function Failover({ d, lab }: { d: Device; lab: Lab }) {
   )
 }
 
-function RackPlace({ d, lab }: { d: Device; lab: Lab }) {
-  const { change, notify } = useStore.getState()
-  function put(rack: string | null, u: number, height: number) {
-    const no = rack && rackRefusal(lab, d.id, rack, u, height)
-    if (no) return notify(no)
-    change((l) => { Object.assign(l.devices.find((x) => x.id === d.id)!, { rack, u, height }) })
-  }
-  function move(rack: string) {
-    if (!rack) return put(null, 1, d.height)
-    const u = freeUnit(lab, d.id, rack, d.height)
-    if (u === null) return notify('That rack has no room for it')
-    put(rack, u, d.height)
-  }
-  const whole = (max: number) => (v: string) => (/^\d+$/.test(v) && Number(v) >= 1 && Number(v) <= max ? null : `1 to ${max}`)
-  return (
-    <section>
-      <h3>Rack</h3>
-      <div className="row">
-        <Select label="In" value={d.rack ?? ''} onChange={move}>
-          <option value="">No rack</option>
-          {lab.racks.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
-        </Select>
-        {d.rack && <Field label="Unit" mono value={String(d.u)} check={whole(60)} onCommit={(v) => put(d.rack, Number(v), d.height)} />}
-        <Field label="Height (U)" mono value={String(d.height)} check={whole(20)} onCommit={(v) => put(d.rack, d.u, Number(v))} />
-      </div>
-    </section>
-  )
-}
-
-function CheckResult({ id }: { id: string }) {
-  const s = useStore((st) => st.statuses[id])
-  if (!s) return <p className="hint">Waiting for the first check…</p>
-  return (
-    <p className="hint"><i className={`dot ${s.up ? 'up' : 'down'}`} /> {s.up ? `Online, answered in ${s.ms} ms` : 'Offline'}. Since {new Date(s.since * 1000).toLocaleString()}</p>
-  )
-}
-
 function Ports({ d, lab }: { d: Device; lab: Lab }) {
-  const { change, setView } = useStore.getState()
+  const { change } = useStore.getState()
   const sync = useStore((s) => s.syncs[d.id])
   const [open, setOpen] = useState<string | null>(null)
   const [count, setCount] = useState(1)
@@ -264,7 +180,6 @@ function Ports({ d, lab }: { d: Device; lab: Lab }) {
   return (
     <section>
       <h3>Ports <small>{d.ports.length}</small></h3>
-      <button onClick={() => setView('ports')}>Open port table</button>
       {shown.map((p) => {
         const end = { device: d.id, port: p.id }
         const link = linkAt(lab, end)

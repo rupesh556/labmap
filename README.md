@@ -1,38 +1,22 @@
 # LabMap
 
-A self-hosted map of your homelab: your infrastructure in layers and in 3D, ports and VLANs, an inventory, a network scan and live status.
+A self-hosted diagram of your network: which port of which switch goes to which port of the next, the VLANs, and access, trunk and uplink ports. As a drawing and in 3D.
 
 ## What it does
 
-- **Overview**: only the infrastructure, in layers: internet, firewall, core, main switches, access switches and access points. Press **Map my network** and LabMap
-  finds the subnets, switches, firewalls, VLANs and cables by itself. VLANs, ports and cables need the SNMP community of your switches
-- **Your structure**: press **Change the structure** to tell which firewall, core and main switches you have and what hangs under them. No SNMP needed.
-  Cables that LabMap reads from the switches count first
-- **One firewall, its VLANs on demand**: the VLAN gateways that were found become addresses of the firewall by themselves, not boxes of their own. Click the firewall or a switch for its VLANs,
-  or press **Show VLANs**. **Edit VLANs** says what each one is for, which device it comes from, and its port there
-- **Ports and VLANs**: every switch port with its mode (access or trunk), VLAN, tagged VLANs, speed, uplink mark and what is connected to it.
-  Change many ports at once ("1-12, 15"), and see per VLAN which ports are in it. The sockets are drawn like the real ones, in the colour of their VLAN
-- **Port map**: a diagram of every firewall and switch with its ports. Which port goes to which port of which switch, the uplink of each switch, access and trunk ports, and the VLANs on them
-- **3D view, whole network**: the same infrastructure as a colourful landscape, with simulated data on its way to the internet, and the VLANs when asked for
-- **3D view, cables and path**: which way data goes from one device to another, port by port, and between VLANs through the working firewall. Shows what is plugged into
-  every switch (also what you never drew), trunk or access with the VLAN IDs, and how much data each cable carries each way
-- **Reads real switches**: ports, VLANs, links and traffic of managed switches over SNMP
-- **Compares the VLANs** on the firewall with those on the switches: a VLAN that is on one side only, tagged on one side and untagged on the other,
-  or lost on a cable on the way
-- **Remembers what it found**: after every mapping you see which devices, subnets, VLANs and cables are new, gone or different. The last 20 are kept
-- **Checks when you ask**: press **Check network** and see what changed since the last time. In between, the picture stays as it was
-- **Cables between switches**: drawn automatically, port to port, and moved when the switches report another port
-- **Racks**: which device is in which unit
-- **Your own device types**: choose **Create or remove a type** wherever a type is chosen, such as under Discover, and say what it works like
-- **VMs and containers** inside the device they run on
-- **Light and dark theme**: the sun or moon button at the top
-- **Find anything**: Ctrl+K finds any device, and one click under Ports shows only one VLAN
-- **All switches at a glance**: which switch is connected to which, port by port, and which ports each VLAN has on every switch
-- **Inventory**: add devices, connect their ports, save and open a backup, search, sort, and a list of problems (duplicate IPs, wrong subnet, VLAN or trunk mismatch)
-- **Discover**: scans private ranges with ping, TCP and ARP, without root or nmap. Finds the subnets by itself too
-- **Failover pairs**: for two firewalls of which one takes over, shows which one is working now, says when the other takes over, and keeps the history
-- **Status**: ping, TCP, HTTP or HTTPS check per device
-- **Login**: one password, chosen on the first visit
+It has three screens:
+
+- **Connect**: enter the IP address and SNMP community of a firewall or switch. LabMap says at once what came in ("48 ports, 12 VLANs"), or why nothing did.
+  Do this for each one. **Search my network** looks for others with the same community
+- **Diagram**: every firewall and switch with its ports. Which port goes to which port of which switch, the uplink of each switch, access and trunk ports,
+  and the VLANs on them. Click a switch for all its ports, a cable for only that one, or a VLAN to see where it runs
+- **3D**: the same as a hologram, with data on its way to the internet. **Cables and path** shows the way from one device to another, port by port
+
+And also:
+
+- **Change the structure** tells which firewall, core and main switches you have and what hangs under them, also without SNMP. **Edit VLANs** says what each VLAN is for
+- **Open details** of a device: its name and type, cables you enter yourself, and which firewall takes over when it fails
+- **Find** (Ctrl+K), undo, a backup file (under Connect), a light and a dark theme, and one password, chosen on the first visit
 
 ## Start
 
@@ -58,29 +42,27 @@ To update: `git pull`, then the same command. The data is in `/var/lib/labmap`; 
 
 ## Follow a real switch
 
-LabMap only reads (SNMP v2c, GETBULK); it can't change anything on a switch. Under Overview, **Data from your switches and firewalls** tells for each one whether its data comes in, and if not, why.
+LabMap only reads (SNMP v2c, GETBULK); it can't change anything on a switch. **Connect** tells for each one whether its data comes in, and if not, why.
 
 1. On the switch, turn on SNMP with a **read-only** community, and allow only the computer LabMap runs on. Turn on LLDP too, if the switch has it.
-2. In LabMap, add the switch and enter its IP address.
-3. Open **Ports**, choose the switch, press **Follow real switch** and enter the community.
+2. In LabMap, open **Connect**, and enter the IP address of the switch and the community.
 
-That reads the switch once. **Check network** at the top reads all of them again, looks which firewall is working, and lists what changed: VLANs, links,
-cables and takeovers. LabMap doesn't look by itself unless you turn on **Keep checking by itself** there. **Stop following** forgets the SNMP community
-but keeps everything that was read. The checks of single devices (ping, HTTP and so on) are separate, and run whenever you set them.
+That reads the switch once. **Read all again** reads all of them. LabMap doesn't look by itself unless you turn on **Read them again every minute by itself**.
+**Disconnect** forgets the SNMP community but keeps everything that was read.
 
 The switch then decides mode, VLANs and speed of its ports. Port names, uplink marks and cables you draw stay yours.
 
 Once two or more switches are followed, LabMap draws the cables between them. LLDP names both ports exactly. Without LLDP it works them out
 from the MAC addresses each port has seen, which has limits: a switch in between that LabMap doesn't follow stays unnoticed, and the cables
-of a LAG can't be told apart. A cable you drew yourself is never replaced; Ports tells you when the switches disagree with it.
+of a LAG can't be told apart. A cable you drew yourself is never replaced.
 
 It uses the standard tables (IF-MIB, Q-BRIDGE-MIB, BRIDGE-MIB, IEEE8023-LAG-MIB, LLDP-MIB) and is tested against simulated switches.
 SNMP v2c isn't encrypted, and the community is stored readable in LabMap's database, so don't reuse a password for it.
 
 ## Two firewalls, one standing by
 
-Select one of the firewalls under **Inventory** and choose the other one under **Failover**. **Check network** then finds out which one is working.
-With **Keep checking by itself** on, LabMap looks every 5 seconds, so it notices a takeover when it happens.
+Open the details of one firewall in the diagram and choose the other one under **Failover**. **Read all again** then finds out which one is working.
+With **Read them again every minute by itself** on, LabMap looks every 5 seconds, so it notices a takeover when it happens.
 It needs no login to the firewalls and works with any make, because it looks from outside:
 
 1. **Give each firewall an IP address of its own**, different from the one they share. If one stops answering three times in a row, the other one is working.
@@ -112,10 +94,11 @@ For live reload, run the backend as above and `npm run dev` in `frontend/`.
 | `frontend/src/landscape.ts`, `World.tsx` | The whole network in 3D |
 | `frontend/src/graph.ts`, `hologram.ts`, `Flow.tsx` | The way data takes, the 3D drawing, and the page around it |
 | `backend/app/vlans.py`, `history.py` | The VLANs of the firewall against the switches, and what changed since the last mapping |
-| `frontend/src/Overview.tsx`, `Infra.tsx` | The overview, and the network in layers |
+| `frontend/src/Connect.tsx` | Connecting switches and firewalls, and whether their data comes in |
+| `frontend/src/wiring.ts`, `PortMap.tsx` | The diagram |
 | `frontend/src/plan.ts`, `Structure.tsx` | How the network is built, as the user tells it |
 | `frontend/src/lanes.ts`, `Vlans.tsx` | What each VLAN is for, where it comes from and its port |
-| `frontend/src/Ports.tsx`, `Racks.tsx`, `Panel.tsx`, `Inventory.tsx`, `Discover.tsx` | The views |
+| `frontend/src/Panel.tsx` | The details of a device or cable |
 
 ## Settings
 
@@ -123,7 +106,7 @@ For live reload, run the backend as above and `npm run dev` in `frontend/`.
 |---|---|---|
 | `LABMAP_DB` | `data/labmap.db` | Where the database is |
 | `LABMAP_CHECK_INTERVAL` | `60` | Seconds between checks of a device |
-| `LABMAP_SYNC_INTERVAL` | `60` | Seconds between reads of a followed switch (at least 15), with **Keep checking by itself** on |
+| `LABMAP_SYNC_INTERVAL` | `60` | Seconds between reads of a followed switch (at least 15), with **Read them again every minute by itself** on |
 | `HOST`, `PORT` | `127.0.0.1`, `8420` | For `start.sh` (Docker: `PORT` only) |
 
 ## Limits

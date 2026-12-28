@@ -29,9 +29,9 @@ progress: dict = {"running": False, "step": "", "error": ""}
 _task: asyncio.Task | None = None
 
 
-async def ask(ip: str, community: str, gateways: set[str]) -> dict | None:
+async def ask(ip: str, community: str, gateways: set[str], timeout: float = 1, tries: int = 2) -> dict | None:
     """Is this a switch, or a router or firewall? None when it doesn't answer. `kind` is empty when it is something else."""
-    async with snmp.Reader(ip, community, 161, 1, 2) as r:
+    async with snmp.Reader(ip, community, 161, timeout, tries) as r:
         try:
             system = await r.walk(SYSTEM)
         except snmp.SnmpError:
@@ -217,11 +217,19 @@ def connect(new: set[str], hops: list[str]) -> None:
             p |= {k: like[k] for k in ("mode", "speed", "untagged", "tagged")} if like else {}
             d["ports"].append(p)
             return p["id"]
+        plugged = {(k[e]["device"], k[e]["port"]) for k in doc["links"] for e in "ab"}
         for i in new & device.keys():
             d = device[i]
+            # Where all its networks are on one port, that is the port the switch is plugged into
+            told = {s["port"] for s in ((switches.results.get(i) or {}).get("snap") or {}).get("subnets", []) if s.get("port")}
+            lan = next(iter(told)) if len(told) == 1 else "LAN"
+            # A cable that was only a guess is gone once the switches tell better: its port is free again
+            free = next((p for p in d["ports"] if p["name"] in ("LAN", lan) and (i, p["id"]) not in plugged), None)
             at = next((edge[m] for m in sorted(macs_of(d)) if m in edge and edge[m][0] != i), None)
-            if d["kind"] == "router" and not d["ports"] and at:
-                cable(i, port(d, "LAN", at[1]), at[0], at[1]["id"])
+            if d["kind"] == "router" and at and (free or not d["ports"]):
+                if free:
+                    d["ports"].remove(free)
+                cable(i, port(d, lan, at[1]), at[0], at[1]["id"])
         cabled = {k[e]["device"] for k in doc["links"] for e in "ab"}
         internet = next((d for d in doc["devices"] if d["kind"] == "internet" and d["id"] in new), None)
         last = _by_ip(doc).get(hops[-1]) if hops else None
@@ -230,6 +238,50 @@ def connect(new: set[str], hops: list[str]) -> None:
         _place(doc, new)
         if not new or db.save_lab(rev, Lab.model_validate(doc).model_dump()) is not None:
             return
+    raise RuntimeError("the lab kept changing")
+
+
+async def join(ip: str, community: str) -> dict:
+    """Connects one switch or firewall by its address, and reads it. Raises ValueError with what is wrong."""
+    g = await ask(ip, community, {ip}, 2, 3)
+    if g is None:
+        if await scanner.answers(ip):
+            raise ValueError(f"{ip} is there, but doesn't answer over SNMP. Check on the device that SNMP v2c is on, that the community is exactly this one, "
+                             "and that this server may ask.")
+        raise ValueError(f"Nothing answers at {ip}. Check the address, and that this server can reach it.")
+    if not g["kind"]:
+        raise ValueError(f"{ip} answers over SNMP, but doesn't tell ports or subnets as a switch or firewall does. It says it is: {g['about'] or g['name'] or 'nothing'}")
+    await asyncio.to_thread(enter, [g | {"ips": [ip]}], [])
+    device_id = await asyncio.to_thread(_settle, ip, g["kind"])
+    await asyncio.to_thread(db.set_switch, device_id, community)
+    await switches.sync(device_id, ip, community)
+    # A firewall gets its cable once the switch it is plugged into is read, whichever of the two came first
+    _, doc = await asyncio.to_thread(db.load_lab)
+    followed = switches.targets(doc)
+    await asyncio.to_thread(connect, {d["id"] for d in doc["devices"] if d["id"] in followed and d["kind"] == "router"}, [])
+    found = await asyncio.to_thread(subnets.stored)
+    subnets.told(found)
+    await asyncio.to_thread(db.set_setting, "subnets", json.dumps(found))
+    _, doc = await asyncio.to_thread(db.load_lab)
+    return next(r for r in reading(Lab.model_validate(doc).model_dump(), []) if r["id"] == device_id)
+
+
+def _settle(ip: str, kind: str) -> str:
+    """The address that was typed is the one to ask, and the device is what it says it is. Returns its id."""
+    for _ in range(5):
+        rev, doc = db.load_lab()
+        doc = Lab.model_validate(doc).model_dump()
+        d = next((d for d in doc["devices"] if d["ip"] == ip), None) or next(d for d in doc["devices"] if ip in d["addresses"])
+        before = json.dumps(doc)
+        if d["ip"] != ip:
+            d["addresses"] = [a for a in dict.fromkeys([d["ip"], *d["addresses"]]) if a and a != ip]
+            d["ip"] = ip
+        if d["kind"] != kind:
+            d |= {"kind": kind, "type": None}
+        if kind == "router" and not any(x["kind"] == "internet" for x in doc["devices"]):
+            d["uplinks"] = [_add(doc, "internet", "Internet")]
+        if json.dumps(doc) == before or db.save_lab(rev, Lab.model_validate(doc).model_dump()) is not None:
+            return d["id"]
     raise RuntimeError("the lab kept changing")
 
 
@@ -484,9 +536,10 @@ def reading(doc: dict, others: list[dict]) -> list[dict]:
         snap = (r and r["snap"]) or {}
         ports, vlans = len(snap.get("ports", [])), len(snap.get("vlans", {}))
         nets = snap.get("subnets", [])
+        near = sum(1 for p in snap.get("ports", []) if p["neighbour"])
         got = [f"{ports} ports" if ports else "", f"{vlans} VLANs" if vlans else "",
                f"{len(nets)} subnets, {sum(s['vlan'] is not None for s in nets)} with a VLAN number" if nets and not ports else "",
-               f"{sum(1 for p in snap.get('ports', []) if p['neighbour'])} neighbours by LLDP" if ports else ""]
+               f"{near} {'neighbour' if near == 1 else 'neighbours'} by LLDP" if ports else ""]
         error = r["error"] if r else "Not read yet"
         rows.append({"id": d["id"], "ip": d["ip"], "name": d["name"], "ok": bool(snap) and not error, "text": error or ", ".join(filter(None, got)) or "It answers, but tells no ports, VLANs or subnets",
                      "read": r["read"] if r else None})

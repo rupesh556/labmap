@@ -1,4 +1,4 @@
-import type { Kind, Lab, Service } from './model'
+import type { Kind, Lab } from './model'
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -43,7 +43,9 @@ export interface ScanState { running: boolean; cidr: string; done: number; total
   /** Looking for the subnets by itself, and still busy with that. */
   whole: boolean; searching: boolean }
 /** `sure`: the size comes from a device in it, and is no guess. `scanned`: when the last scan of it began. */
-export interface Subnet { cidr: string; gateway: string; name: string; vlan: number | null; how: string; sure: boolean; scanned: number | null }
+export interface Subnet { cidr: string; gateway: string; name: string; vlan: number | null; how: string; sure: boolean; scanned: number | null
+  /** On the firewall, when it told. */
+  port?: string }
 /** A device on the way from the internet to the ends. Without an id LabMap has no such device. `port` is on the device above it. */
 export interface TreeNode { id: string; name: string; kind: Kind; ip: string; mac?: string; port: string | null; own_port: string | null
   mode: 'access' | 'trunk' | null; untagged: number | null; tagged: number[]; more: number; children: TreeNode[] }
@@ -53,11 +55,11 @@ export interface VlanCheck { compared: string[]; silent: string[]; switches: num
 /** One difference between two mappings. `network` is about subnets, VLANs and cables, the others are devices, with their address and type. */
 export interface Change { kind: 'new' | 'back' | 'gone' | 'moved' | 'network'; text: string; device: string; ip?: string; type?: Kind }
 export interface MapChanges { at: number; since: number; changes: Change[]; more: number }
+export interface Reading { id: string; ip: string; name: string; ok: boolean; text: string; read: number | null }
 export interface Survey { running: boolean; step: string; error: string; at: number | null; asked: boolean; gear: number; unread: { ip: string; name: string }[]
   /** Whether the data of each switch and firewall comes in, and if not, why. */
-  reading: { id: string; ip: string; name: string; ok: boolean; text: string; read: number | null }[]
+  reading: Reading[]
   scan: ScanState; subnets: Subnet[]; known: boolean; tree: { roots: TreeNode[]; unplaced: number }; vlans: VlanCheck; history: MapChanges[] }
-export interface Host { id: number; ip: string; mac: string; maker: string; hostname: string; services: Service[]; kind: Kind; hidden: boolean; last_seen: number }
 
 export const api = {
   session: () => call<{ setup: boolean; loggedIn: boolean }>('GET', '/session'),
@@ -72,15 +74,10 @@ export const api = {
   checkNow: () => call<CheckState>('POST', '/check'),
   keepChecking: (auto: boolean) => call<CheckState>('PUT', '/check', { auto }),
   sync: () => call<SyncState>('GET', '/sync'),
-  connectSwitch: (id: string, community: string) => call<SyncState>('PUT', `/switches/${id}`, { community }),
+  connect: (ip: string, community: string) => call<Reading>('POST', '/connect', { ip, community }),
   readSwitch: (id: string) => call<SyncState>('POST', `/switches/${id}/read`),
   disconnectSwitch: (id: string) => call<SyncState>('DELETE', `/switches/${id}`),
-  scan: () => call<ScanState>('GET', '/scan'),
   survey: () => call<Survey>('GET', '/survey'),
   startSurvey: (community: string) => call<Survey>('POST', '/survey', { community }),
   stopSurvey: () => call<Survey>('DELETE', '/survey'),
-  startScan: (cidr: string) => call('POST', '/scan', { cidr }),
-  stopScan: () => call('DELETE', '/scan'),
-  discovered: () => call<Host[]>('GET', '/discovered'),
-  hide: (id: number, hidden: boolean) => call('PATCH', `/discovered/${id}`, { hidden }),
 }

@@ -1,7 +1,7 @@
 // The whole network as a landscape: internet on top, then the firewalls and switches, and the VLANs as islands when asked for.
 import type { Subnet, TreeNode } from './api'
 import { buildGraph, type Edge, type Graph, type Hop, type Node } from './graph'
-import { layers, LOOSE, type Zone } from './Infra'
+import { layers, LOOSE, type Zone } from './layers'
 import type { Lab } from './model'
 import { laneTitle } from './lanes'
 import type { Sync } from './api'

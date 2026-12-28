@@ -1,15 +1,11 @@
-import { Cable, ArrowLeftRight, Compass, EthernetPort, LayoutDashboard, LogOut, Moon, Redo2, RefreshCw, Rotate3d, Search, Server, Sun, Table2, Undo2, type LucideIcon } from 'lucide-react'
+import { ArrowLeftRight, Cable, LogOut, Moon, Plug, Redo2, Rotate3d, Search, Sun, Undo2, type LucideIcon } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, setLoggedOutHandler } from './api'
-import { Discover } from './Discover'
+import { Connect } from './Connect'
 import { Gate as GatePage } from './Gate'
 import { KindIcon } from './icons'
-import { Inventory } from './Inventory'
-import { Overview } from './Overview'
 import { Panel } from './Panel'
 import { PortMap } from './PortMap'
-import { PortsView } from './Ports'
-import { Racks } from './Racks'
 import { StatusDot } from './Status'
 import { deleteSelected, useStore, type View } from './store'
 
@@ -91,13 +87,9 @@ function PasswordForm({ setup, onDone }: { setup: boolean; onDone: () => Promise
 }
 
 const VIEWS: { id: View; label: string; Icon: LucideIcon }[] = [
-  { id: 'overview', label: 'Overview', Icon: LayoutDashboard },
-  { id: 'map', label: 'Port map', Icon: Cable },
-  { id: 'flow', label: '3D view', Icon: Rotate3d },
-  { id: 'ports', label: 'Ports', Icon: EthernetPort },
-  { id: 'racks', label: 'Racks', Icon: Server },
-  { id: 'inventory', label: 'Inventory', Icon: Table2 },
-  { id: 'discover', label: 'Discover', Icon: Compass },
+  { id: 'connect', label: 'Connect', Icon: Plug },
+  { id: 'map', label: 'Diagram', Icon: Cable },
+  { id: 'flow', label: '3D', Icon: Rotate3d },
 ]
 
 function Workspace({ onLogout }: { onLogout: () => void }) {
@@ -157,8 +149,6 @@ function Workspace({ onLogout }: { onLogout: () => void }) {
         <div className="spacer" />
         <Find />
         <Takeovers />
-        <NetworkCheck />
-        <Tally />
         <SaveIndicator />
         <button className="icon" title="Undo (Ctrl+Z)" aria-label="Undo" disabled={!past.length} onClick={undo}><Undo2 size={17} /></button>
         <button className="icon" title="Redo (Ctrl+Shift+Z)" aria-label="Redo" disabled={!future.length} onClick={redo}><Redo2 size={17} /></button>
@@ -168,14 +158,10 @@ function Workspace({ onLogout }: { onLogout: () => void }) {
           onClick={async () => { await api.logout().catch(() => {}); onLogout() }}><LogOut size={17} /></button>
       </header>
       <div className="body">
-        {view === 'overview' && <Overview />}
+        {view === 'connect' && <Connect />}
         {view === 'map' && <PortMap />}
         {view === 'flow' && <Suspense fallback={<main className="page"><p className="hint">Loading the 3D view…</p></main>}><Flow /></Suspense>}
-        {view === 'ports' && <PortsView />}
-        {view === 'racks' && <Racks />}
-        {view === 'inventory' && <Inventory />}
-        {view === 'discover' && <Discover />}
-        {(view === 'ports' ? selected?.type === 'link' : view !== 'flow' && view !== 'overview' && view !== 'map' && selected) && <Panel />}
+        {view === 'map' && selected && <Panel />}
       </div>
       {toast && <div className="toast" role="status">{toast}</div>}
     </div>
@@ -227,56 +213,6 @@ function Find() {
   )
 }
 
-/** One look at the real switches and firewalls. In between, everything stays as it was seen. */
-function NetworkCheck() {
-  const { check, syncs, lab, save, notify } = useStore()
-  const [open, setOpen] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const running = busy || !!check?.running
-  const followed = Object.entries(syncs).filter(([, s]) => s.following)
-  const failed = followed.filter(([, s]) => s.error)
-  async function run(call: () => ReturnType<typeof api.check>) {
-    setBusy(true)
-    try {
-      const done = await call()
-      useStore.setState({ check: done })
-      const [sync, pairs] = await Promise.all([api.sync(), api.pairs()])
-      useStore.getState().applyPairs(pairs)
-      await useStore.getState().applySync(sync)
-    } catch (e) {
-      notify((e as Error).message)
-    } finally {
-      setBusy(false)
-    }
-  }
-  const nothing = !followed.length && !lab.pairs.length
-  return (
-    <div className="check-network" onKeyDown={(e) => { if (e.key === 'Escape') setOpen(false) }}
-      onBlur={(e) => { if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setOpen(false) }}>
-      <button aria-expanded={open} aria-label="Check network" title="Check network" onClick={() => setOpen(!open)}><RefreshCw size={15} className={running ? 'turning' : ''} aria-hidden /> <span>{running ? 'Checking…' : 'Check network'}</span></button>
-      {open && (
-        <div className="check-box" role="dialog" aria-label="Check network">
-          <p>{check?.at ? <>Last check: <b>{new Date(check.at * 1000).toLocaleString()}</b></> : 'Not checked yet.'}</p>
-          {nothing ? <>
-            <p className="hint">LabMap doesn’t know your switches yet. Let it find them, with their VLANs and cables.</p>
-            <button className="primary" onClick={() => { setOpen(false); useStore.getState().setView('overview') }}>Map my network</button>
-          </>
-            : <button className="primary" disabled={running || save !== 'saved'} onClick={() => void run(api.checkNow)}>{running ? 'Checking, this takes up to a minute…' : 'Check now'}</button>}
-          {check?.at && !running && (
-            <div role="status">
-              <h3>{check.changes.length ? 'What changed since the check before' : 'Nothing has changed since the check before'}</h3>
-              {check.changes.length > 0 && <ul>{check.changes.map((c, i) => <li key={i}>{c}</li>)}</ul>}
-            </div>
-          )}
-          {failed.map(([id, s]) => <p key={id} className="error">{lab.devices.find((d) => d.id === id)?.name}: {s.error}. Shown as it was seen before.</p>)}
-          <label className="check"><input type="checkbox" checked={!!check?.auto} disabled={busy} onChange={(e) => void run(() => api.keepChecking(e.target.checked))} /> Keep checking by itself</label>
-          <p className="hint">{check?.auto ? 'LabMap reads the switches every minute and watches the firewalls all the time.' : 'Off: the picture stays as it was at the last check, and LabMap won’t notice a firewall takeover until you check again.'}</p>
-        </div>
-      )}
-    </div>
-  )
-}
-
 /** Stays in view as long as a standby does the work. */
 function Takeovers() {
   const { lab, pairs, find } = useStore()
@@ -285,18 +221,6 @@ function Takeovers() {
       <ArrowLeftRight size={14} aria-hidden /> <span>{lab.devices.find((d) => d.id === p.standby)?.name} has taken over</span>
     </button>
   ))
-}
-
-function Tally() {
-  const statuses = Object.values(useStore((s) => s.statuses))
-  if (!statuses.length) return null
-  const up = statuses.filter((s) => s.up).length
-  return (
-    <span className="tally">
-      <i className="dot up" /> {up} online
-      {up < statuses.length && <><i className="dot down" /> {statuses.length - up} offline</>}
-    </span>
-  )
 }
 
 function SaveIndicator() {

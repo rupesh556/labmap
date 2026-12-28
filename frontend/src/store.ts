@@ -5,7 +5,7 @@ import { normalize, removeDevice, type Lab, type Port } from './model'
 
 export type Selection = { type: 'device' | 'link'; id: string } | null
 export type SaveState = 'saved' | 'saving' | 'error' | 'conflict'
-export type View = 'overview' | 'map' | 'flow' | 'ports' | 'racks' | 'inventory' | 'discover'
+export type View = 'connect' | 'map' | 'flow'
 
 interface Store {
   lab: Lab
@@ -89,7 +89,7 @@ export const useStore = create<Store>((set, get) => {
   }
   return {
     lab: { networks: [], devices: [], links: [], racks: [], pairs: [], types: [] },
-    rev: 0, past: [], future: [], save: 'saved', saveError: '', statuses: {}, pairs: {}, check: null, syncs: {}, conflicts: [], selected: null, view: 'overview', lit: null, theme: 'dark', toast: '',
+    rev: 0, past: [], future: [], save: 'saved', saveError: '', statuses: {}, pairs: {}, check: null, syncs: {}, conflicts: [], selected: null, view: 'connect', lit: null, theme: 'dark', toast: '',
     load: async () => {
       const { rev, doc } = await api.getLab()
       clearTimeout(timer)
@@ -138,13 +138,7 @@ export const useStore = create<Store>((set, get) => {
       set({ theme })
     },
     toggleLit: (id) => set({ lit: get().lit === id ? null : id }),
-    find: (id) => {
-      const { lab, view } = get()
-      let top = lab.devices.find((d) => d.id === id)
-      while (top?.parent) top = lab.devices.find((d) => d.id === top!.parent)
-      const stay = view === 'inventory' || (view === 'ports' && top?.id === id && top.ports.filter((p) => p.type !== 'wifi').length > 1) || (view === 'racks' && !!top?.rack)
-      set({ selected: { type: 'device', id }, view: stay ? view : 'inventory', lit: null })
-    },
+    find: (id) => set({ selected: { type: 'device', id }, view: 'map', lit: null }),
     notify: (toast) => {
       set({ toast })
       clearTimeout(toastTimer)
