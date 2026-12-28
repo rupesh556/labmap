@@ -278,7 +278,8 @@ def test_finds_networks_in_172_and_10(client, pretend_network, monkeypatch):
     assert not any(ip.startswith("172.17.") for ip in tried)
 
 
-def test_large_subnets_are_scanned_where_something_is():
+def test_large_subnets_are_scanned_where_something_is(monkeypatch):
+    monkeypatch.setattr(subnets, "_own_ip", lambda net: "")  # the computer that runs the tests may be in 10.0.x.x itself
     big = {"cidr": "10.0.0.0/16", "gateway": "10.0.0.1"}
     ips = subnets.addresses(big, {"10.0.7.9", "192.168.1.1"})
     assert len(ips) == 508 and "10.0.0.5" in ips and "10.0.7.200" in ips
